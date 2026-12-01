@@ -638,12 +638,11 @@
 			isa = PBXGroup;
 			children = (
 				1C634D8B30220C9C0092DB89 /* ForMemo */,
-				1C97EB0E3093EB1F00349CCE /* Sound */,
-				1CA7F726309C957F008375D8 /* Widget */,
-				1CFE8F3730860CDF00915A76 /* ForMemoWidget */,
-				1CFE8F1F3085645A00915A76 /* ForMemoWidgetExtensionRelease.entitlements */,
-				1CF9847D3000EBA300E1D1A9 /* ForMemoCredentialProvider */,
 				1C8225F73040960600B77EC7 /* ForMemoShareExtension */,
+				1CFE8F3730860CDF00915A76 /* ForMemoWidget */,
+				1CF9847D3000EBA300E1D1A9 /* ForMemoCredentialProvider */,
+				1C97EB0E3093EB1F00349CCE /* Sound */,
+				1CFE8F1F3085645A00915A76 /* ForMemoWidgetExtensionRelease.entitlements */,
 				1CF9847A3000EBA300E1D1A9 /* Frameworks */,
 				1C1C23012F7E983A00A77282 /* Products */,
 			);
@@ -773,6 +772,7 @@
 				1C634D3B30220C9C0092DB89 /* Vault */,
 				1C634E3E3022556C0092DB89 /* Wallet */,
 				1C634D8730220C9C0092DB89 /* OtherViews */,
+				1CA7F726309C957F008375D8 /* Widget */,
 				1C634D2A30220C9C0092DB89 /* Xcstrings&plist */,
 				1C634D8830220C9C0092DB89 /* Assets.xcassets */,
 				1C634D8930220C9C0092DB89 /* ForMemo.entitlements */,

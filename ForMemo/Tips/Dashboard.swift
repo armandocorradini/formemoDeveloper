@@ -94,7 +94,8 @@ struct Dashboard: View {
         
         var noteDescriptor = FetchDescriptor<Note>(
             predicate: #Predicate<Note> {
-                $0.lastOpenedAt != nil
+                $0.lastOpenedAt != nil &&
+                !$0.isArchived
             },
             sortBy: [
                 SortDescriptor(\Note.lastOpenedAt, order: .reverse)

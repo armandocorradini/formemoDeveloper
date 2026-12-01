@@ -25,7 +25,7 @@ struct FAQView: View {
         FAQSection(title: String(localized: "General"), items: [
             FAQItem(
                 question: String(localized:"What features does this app offer?"),
-                answer: String(localized:"ForMemo lets you create, organize, and manage tasks and notes in a simple and intuitive way.\n\nYou can quickly create tasks, even with Siri. Attachments (photos, documents, audio) can be added directly within the app.\n\nWhen you set a due date, the app automatically schedules a notification: at the due time or in advance (from 1 to 7 days), based on your settings. At the due time, you can choose whether to receive a notification or an alarm. You can also add a custom reminder and a location-based notification.\n\nWith reminders, you can choose when to be notified or, using Siri, let them be set automatically.\n\nYou can associate a location with a task and receive a notification when you arrive, with the option to open navigation apps to reach it.\n\nThe app offers customization options, light and dark mode, and different viewing layouts.\n\nYou can import tasks from Calendar, Apple Reminders, or CSV files, and export them to Calendar, CSV, or ICS format.\n\nThe app also includes a Wallet section for loyalty cards and tickets, with barcode and QR code scanning and quick access to your saved items.\n\nYou can create and manage Checklists, and keep track of important documents and their expiration dates in the Documents section. You can attach photos, documents, PDFs, audio recordings, and scanned pages directly to tasks.\n\nComplete backup and restore is available, including tasks, reminders, attachments, cards, tickets, checklists, documents, and app settings.\n\nAvailable in English, Italian, French, German, and Spanish.\n\nYour data is stored on your device and may be synchronized through your personal iCloud account when iCloud synchronization is enabled. ForMemo does not require a separate account and does not use advertising tracking. Location-based reminders continue to use Apple location services.")
+                answer: String(localized:"ForMemo lets you create, organize, and manage tasks and notes in a simple and intuitive way.\n\nYou can quickly create tasks, even with Siri. Attachments (photos, documents, audio) can be added directly within the app.\n\nWhen you set a due date, the app automatically schedules a notification: at the due time or in advance (from 1 to 7 days), based on your settings. At the due time, you can choose whether to receive a notification or an alarm. You can also add a custom reminder and a location-based notification.\n\nWith reminders, you can choose when to be notified or, using Siri, let them be set automatically.\n\nYou can associate a location with a task and receive a notification when you arrive, with the option to open navigation apps to reach it.\n\nThe app offers customization options, light and dark mode, and different viewing layouts.\n\nYou can import tasks from Calendar, Apple Reminders, or CSV files, and export them to Calendar, CSV, or ICS format.\n\nThe app also includes a Wallet section for loyalty cards and tickets, with barcode and QR code scanning and quick access to your saved items.\n\nYou can create and manage Checklists, and keep track of important documents and their expiration dates in the Documents section. You can attach photos, documents, PDFs, audio recordings, and scanned pages directly to tasks.\n\nBackup and restore are available for supported data, which may include tasks, notes, reminders, attachments, cards, tickets, checklists, documents, Vault data, and app settings. Successful restoration depends on backup contents, file integrity, app and device compatibility, and other technical conditions.\n\nAvailable in English, Italian, French, German, and Spanish.\n\nYour data is stored on your device and may be synchronized through your personal iCloud account when iCloud synchronization is enabled. ForMemo does not require a separate account and does not use advertising tracking. Location-based reminders continue to use Apple location services.")
             ),
             FAQItem(
                 question: String(localized:"What is the Dashboard?"),
@@ -461,19 +461,19 @@ struct FAQView: View {
         FAQSection(title: String(localized: "Important Information"), items: [
             FAQItem(
                 question: String(localized: "Is ForMemo free?"),
-                answer: String(localized: "Yes. ForMemo is a personal, non-commercial project provided free of charge. It has no advertising, subscriptions, in-app purchases, donations, or profit-making purpose.")
+                answer: String(localized: "Yes. ForMemo is a personal, non-commercial project provided free of charge, without advertising, subscriptions, in-app purchases, donations, or other financial compensation.")
             ),
             FAQItem(
                 question: String(localized: "Can I rely on ForMemo for emergencies or critical activities?"),
                 answer: String(localized: "No. ForMemo must not be used for emergencies or critical activities, or as the sole means of monitoring health, medication, personal safety, security, dependent persons or animals, or deadlines where a missed, delayed, or inaccurate alert could cause harm. Use dedicated and, where required, certified systems.")
             ),
             FAQItem(
-                question: String(localized: "Does the developer provide support or recover lost data?"),
-                answer: String(localized: "The developer can be contacted by email, but does not provide professional support, guaranteed response times, or a personal data recovery service. The developer does not retain copies of users' backups and cannot restore data stored only on a user's device, personal iCloud account, or chosen storage location. Keep independent backups.")
+                question: String(localized: "Is technical support or data recovery available?"),
+                answer: String(localized: "The developer can be contacted at formemo.app@gmail.com for general inquiries or to report issues. However, ForMemo does not include a technical support service, guaranteed response times, or a data recovery service.\nThe developer does not have access to users' devices or private iCloud accounts and cannot retrieve data stored exclusively there or at storage locations chosen by users. \nThe developer does not retain copies of users' backup files.Users are responsible for keeping independent backups of their important data.")
             ),
             FAQItem(
                 question: String(localized: "Will ForMemo always be updated and available?"),
-                answer: String(localized: "No future updates or permanent availability are promised. As a personal project, development, maintenance, updates, or distribution may be discontinued, subject to applicable law and obligations that cannot be excluded.")
+                answer: String(localized: "No future updates or continued availability are promised. Development, maintenance, updates, or distribution may be discontinued, subject to applicable law.")
             )
         ]),
         FAQSection(title: String(localized: "Data & Recovery"), items: [
@@ -487,43 +487,51 @@ struct FAQView: View {
             ),
             FAQItem(
                 question: String(localized:"Does the app support backup and restore?"),
-                answer: String(localized:"Yes. ForMemo allows you to create complete backups that can include tasks, notes, reminders, attachments, cards, tickets and logos, checklists, documents, Vault data, app settings, and related information. You can restore everything later or transfer your data to another compatible device.")
+                answer: String(localized:"Yes. ForMemo lets you create backups of supported data, which may include tasks, notes, reminders, attachments, cards, tickets and logos, checklists, documents, Vault data, and app settings. You can restore supported content or transfer it to another compatible device, subject to backup integrity and compatibility.")
             ),
             FAQItem(
                 question: String(localized:"What is included in a backup?"),
-                answer: String(localized:"Backups can include tasks, notes, reminders, recurrence rules, tags, priorities, locations, attachments, cards, tickets and logos, checklists, documents, Vault data, and app settings. Backups are independent of iCloud synchronization and can be used to transfer your data to another compatible device.")
+                answer: String(localized:"Depending on the options selected and the app version, backups can include tasks, notes, reminders, recurrence rules, tags, priorities, locations, attachments, cards, tickets and logos, checklists, documents, Vault data, and app settings. Backups are separate from iCloud synchronization and may be used to transfer supported data to another compatible device.")
             ),
             FAQItem(
                 question: String(localized:"Are attachments included in backups?"),
-                answer: String(localized:"Yes. Complete backups include task attachments such as images, documents, scans, and audio recordings.")
+                answer: String(localized:"Yes. Backups can include supported task attachments, such as images, documents, scans, and audio recordings. Their restoration depends on backup contents, file integrity, and compatibility.")
             ),
             FAQItem(
                 question: String(localized:"Are checklists included in backups?"),
-                answer: String(localized:"Yes. Checklists, sections, items and templates are included in backups.")
+                answer: String(localized:"Yes. Backups can include checklists, sections, items, and templates.")
             ),
             FAQItem(
                 question: String(localized:"Are documents included in backups?"),
-                answer: String(localized:"Yes. Document records, expiry dates, notes, and reminder settings stored in the Documents section are included in backups.")
+                answer: String(localized:"Yes. Backups can include document records, expiry dates, notes, and reminder settings stored in the Documents section.")
             ),
             FAQItem(
                 question: String(localized:"Can I restore backups on another device?"),
-                answer: String(localized:"Yes. You can import a backup file on another compatible device to restore supported data, which may include tasks, notes, reminders, recurrence rules, attachments, cards, tickets, checklists, documents, Vault data, and app settings. The result depends on backup contents, app compatibility, and the integrity of the backup file.")
+                answer: String(localized:"Yes. You can import a backup file on another compatible device to restore supported data. The result depends on backup contents and integrity, app version, device compatibility, available storage, permissions, and required service availability.")
             ),
             FAQItem(
                 question: String(localized:"Can I restore only specific data from a backup?"),
-                answer: String(localized:"Yes. During restore, you can choose among the supported data categories included in the backup, such as tasks, notes, reminders, attachments, cards, tickets, checklists, documents, Vault data, and app settings. The available choices depend on the backup contents and compatibility.")
+                answer: String(localized:"Yes. During restore, you can select supported data categories available in the backup. The available choices depend on backup contents, app version, and compatibility.")
             ),
             FAQItem(
                 question: String(localized:"Can I transfer my data to another device?"),
-                answer: String(localized:"Yes. You can restore a backup on another compatible device and continue using your data.")
+                answer: String(localized:"Yes. You can restore supported data from a backup on another compatible device, subject to backup integrity and compatibility.")
             ),
             FAQItem(
                 question: String(localized:"Are cards and tickets included in backups?"),
-                answer: String(localized:"Yes. Cards, tickets, barcodes, QR codes, notes, custom colors, and logos are included in backups and can be restored on compatible devices.")
+                answer: String(localized:"Backups can include cards, tickets, barcodes, QR codes, notes, custom colors, and logos. Restoration depends on backup contents and device and app compatibility.")
+            ),
+            FAQItem(
+                question: String(localized: "Should I create a backup before updating ForMemo?"),
+                answer: String(localized: "Yes. Before installing a ForMemo update, create a recent backup and keep a copy in a secure location independent of the app and the device. Check that the file is available and, where reasonably possible, accessible and usable. A backup reduces the risk of data loss but does not guarantee that all data or attachments can be restored.")
+            ),
+            FAQItem(
+                question: String(localized: "How can I turn off automatic app updates?"),
+                answer: String(localized: "ForMemo recommends turning off automatic app updates and installing its updates manually only after creating and checking a recent backup. On iPhone or iPad, open Settings > Apps > App Store and turn off App Updates. This setting applies to apps generally; iOS does not provide a standard setting to disable automatic updates for ForMemo alone. You can check for and install updates manually in the App Store. If automatic updates remain enabled, an update may be installed before you can create or check a backup.")
             ),
             FAQItem(
                 question: String(localized:"Does iCloud replace backups?"),
-                answer: String(localized:"No. iCloud synchronization and manual backups are separate features. Backups are still recommended for additional safety and portability.")
+                answer: String(localized:"No. iCloud synchronization and manual backups are separate features. Keep independent backups of important information.")
             ),
             FAQItem(
                 question: String(localized:"Are app settings included in backups?"),

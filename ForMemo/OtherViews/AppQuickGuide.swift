@@ -162,7 +162,7 @@ struct AppQuickGuideView: View {
         
             .init(
                 title: String(localized:"Your Data, Your Control"),
-                description: String(localized:"Your tasks and attachments are stored on your device and, when iCloud synchronization is enabled, synchronized through your personal iCloud account. The developer does not operate a ForMemo account service or backend that collects and stores your task data, and does not have direct access to your private iCloud data. Location-based reminders use Apple location services and require the relevant location permissions."),
+                description: String(localized:"Your data is stored on your device and, when iCloud synchronization is enabled, may be synchronized through your personal iCloud account using Apple services. The developer does not operate a ForMemo account service or proprietary backend for users' task data and, in the normal operation of the App, has no tools or credentials to browse or retrieve content stored on users' devices or in their private iCloud accounts. The developer does not receive or retain copies of users' backup files. Location-based features use Apple location services and require the relevant permissions."),
                 icon: "lock.shield",
                 tint: .indigo
             ),
@@ -292,7 +292,7 @@ struct AppQuickGuideView: View {
 
         .init(
             title: String(localized:"Backup & Restore"),
-            description: String(localized:"Create complete backups in Settings > Data Management > Backup & Restore, including tasks, notes, reminders, attachments, cards, tickets, Checklists, documents, Vault items, and supported app settings. When a backup includes Vault data, a password protects the encrypted package containing the Vault encryption key; the password does not encrypt the entire backup file. Restore everything or only selected sections on the same or another device."),
+            description: String(localized:"Create backups of supported data in Settings > Data Management > Backup & Restore. Depending on the options selected and the app version, a backup may include tasks, notes, reminders, attachments, cards, tickets, Checklists, documents, Vault items, and supported app settings. When a backup includes Vault data, a password protects the encrypted package containing the Vault encryption key; it does not encrypt the entire backup file. Restore supported data or selected sections on a compatible device, subject to backup integrity and compatibility. Before updating, create and check a recent independent backup; ForMemo recommends disabling automatic app updates and installing updates manually."),
             icon: "externaldrive.badge.timemachine",
             tint: .indigo
         ),
@@ -304,7 +304,7 @@ struct AppQuickGuideView: View {
         ),
         .init(
             title: String(localized: "Free Personal Project and Important Use Limits"),
-            description: String(localized: "ForMemo is a personal, non-commercial project provided free of charge, without advertising, subscriptions, in-app purchases, donations, or profit-making purposes. It must not be used for emergencies, critical activities, or as the sole means of monitoring health, safety, medication, dependants, security, or deadlines where a missed or delayed alert could cause harm. The developer does not provide professional support, guaranteed response times, or personal data recovery, and may discontinue development or distribution subject to applicable law. Keep independent backups of important information."),
+            description: String(localized: "ForMemo is a personal, non-commercial project provided free of charge, without advertising, subscriptions, in-app purchases, donations, or other financial compensation. Do not rely on it for emergencies or critical activities, or as the sole means of monitoring health, medication, safety, security, dependent persons or animals, or deadlines where a missed or delayed alert could cause harm. The developer does not provide professional support, guaranteed response times, or data recovery. Development, maintenance, updates, or distribution may be discontinued, subject to applicable law. Keep independent backups of important information."),
             icon: "exclamationmark.shield",
             tint: .orange
         ),
@@ -321,70 +321,72 @@ struct AppQuickGuideView: View {
     // MARK: - UI
     
     var body: some View {
-        ZStack {
+        NavigationStack {
+            ZStack {
+                AppGlassBackground()
 
-            AppGlassBackground()
-
-            VStack(spacing: 0) {
-                Text("Quick Guide")
-                    .font(.title3)
-                    .padding(.vertical, 8)
-                    .foregroundStyle(.secondary)
-                
                 TabView(selection: $selectedPage) {
-                    
                     ForEach(steps) { step in
                         let index = steps.firstIndex(where: { $0.id == step.id }) ?? 0
-                        
-                        VStack(spacing: 16) {
-                            
-                            Image(systemName: step.icon)
-                                .font(.system(size: 48))
-                                .foregroundStyle(step.tint)
-                            
-                            Text(step.title)
-                                .font(.title2)
-                                .fontWeight(.semibold)
-                                .multilineTextAlignment(.center)
-                            
-                            Text(step.description)
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(index == steps.count - 1 ? .leading : .center)
-                                .padding(.horizontal, 32)
 
-                            if index == steps.count - 1 {
-                                Button {
-                                    isFAQPresented = true
-                                } label: {
-                                    Label("View FAQs", systemImage: "arrow.up.right")
-                                        .font(.headline)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 12)
+                        GeometryReader { geometry in
+                            ScrollView(.vertical) {
+                                VStack(spacing: 12) {
+                                    Image(systemName: step.icon)
+                                        .font(.system(size: 44))
+                                        .foregroundStyle(step.tint)
+
+                                    Text(step.title)
+                                        .font(.system(size: 21, weight: .semibold))
+                                        .multilineTextAlignment(.center)
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    Text(step.description)
+                                        .font(.system(size: 17))
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(index == steps.count - 1 ? .leading : .center)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.horizontal, 24)
+
+                                    if index == steps.count - 1 {
+                                        Button {
+                                            isFAQPresented = true
+                                        } label: {
+                                            Label("View FAQs", systemImage: "arrow.up.right")
+                                                .font(.headline)
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 12)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .padding(.horizontal, 40)
+                                        .padding(.top, 8)
+                                    }
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .padding(.horizontal, 40)
-                                .padding(.top, 8)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                                .offset(y: -20)
                             }
+                            .scrollIndicators(.hidden)
                         }
                         .tag(index)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
-                
-                Button("Done") {
-                    dismiss()
-                }
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding()
-                .padding(.horizontal, 40)
-                .padding(.vertical, 24)
             }
-        }
-        .sheet(isPresented: $isFAQPresented) {
-            NavigationStack {
-                FAQView()
+            .navigationTitle("Quick Guide")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+            .sheet(isPresented: $isFAQPresented) {
+                NavigationStack {
+                    FAQView()
+                }
             }
         }
     }
