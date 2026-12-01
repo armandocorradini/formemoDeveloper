@@ -17277,6 +17277,34 @@
         }
       }
     },
+    "Export diagnostic information" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnoseinformationen exportieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar información de diagnóstico"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exporter les données de diagnostic"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esporta le informazioni diagnostiche"
+          }
+        }
+      }
+    },
     "Export Diagnostics Log" : {
       "localizations" : {
         "de" : {
@@ -19594,34 +19622,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gruppi"
-          }
-        }
-      }
-    },
-    "Guides, FAQ and diagnostics" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anleitungen, FAQ und Diagnose"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guías, preguntas frecuentes y diagnóstico"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guides, FAQ et diagnostics"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guide, FAQ e diagnostica"
           }
         }
       }

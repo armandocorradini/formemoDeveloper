@@ -27,7 +27,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     case notifications = "Notifications"
     case siri = "Siri & Shortcuts"
     case data = "Data Management"
-    case help = "Help"
+    case diagnostics = "Diagnostics"
     case info = "About"
     var id: String { rawValue }
 
@@ -39,7 +39,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .notifications: String(localized: "Notifications & Alarms")
         case .siri: String(localized: "Siri & Shortcuts")
         case .data: String(localized: "Data Management")
-        case .help: String(localized: "Help")
+        case .diagnostics: String(localized: "Diagnostics")
         case .info: String(localized: "About")
         }
     }
@@ -52,7 +52,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .notifications: String(localized: "Alerts, sounds and alarms")
         case .siri: String(localized: "Siri and Shortcuts preferences")
         case .data: String(localized: "Import, export, backup and storage")
-        case .help: String(localized: "Guides, FAQ and diagnostics")
+        case .diagnostics: String(localized: "Export diagnostic information")
         case .info: String(localized: "Account, privacy and app information")
         }
     }
@@ -65,7 +65,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .notifications: "bell.badge"
         case .siri: "waveform"
         case .data: "externaldrive"
-        case .help: "questionmark.circle"
+        case .diagnostics: "stethoscope"
         case .info: "info.circle"
         }
     }
@@ -77,7 +77,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .notifications: "Alerts, sounds and alarms"
         case .siri: "Siri and Shortcuts preferences"
         case .data: "Import, export, backup and storage"
-        case .help: "Guides, FAQ and diagnostics"
+        case .diagnostics: "Export diagnostic information"
         case .info: "Account, privacy and app information"
         }
     }
@@ -207,25 +207,37 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func settingsCategoryRow(_ category: SettingsCategory) -> some View {
-        Button {
-            withAnimation(.snappy) { selectedCategory = category }
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: category.symbol)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(.blue)
-                    .frame(width: 30)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(category.title).foregroundStyle(.primary)
-                    Text(category.localizedSubtitle).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        if category == .diagnostics {
+            NavigationLink {
+                ExportDiagnosticsView()
+            } label: {
+                settingsCategoryRowLabel(category)
             }
-            .contentShape(Rectangle())
+        } else {
+            Button {
+                withAnimation(.snappy) { selectedCategory = category }
+            } label: {
+                settingsCategoryRowLabel(category)
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+    }
+
+    private func settingsCategoryRowLabel(_ category: SettingsCategory) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: category.symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.blue)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(category.title).foregroundStyle(.primary)
+                Text(category.localizedSubtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
     }
 
     var body: some View {
@@ -253,7 +265,7 @@ struct SettingsView: View {
                         .listRowBackground(Color(.systemBackground).opacity(0.3))
 
                         Section {
-                            ForEach([SettingsCategory.data, .help, .info]) { category in
+                            ForEach([SettingsCategory.data, .diagnostics, .info]) { category in
                                 settingsCategoryRow(category)
                             }
                         }
@@ -302,38 +314,6 @@ struct SettingsView: View {
                     }
                     .listRowBackground(Color(.systemBackground).opacity(0.3))
                     
-                    }
-
-                    if selectedCategory == .help {
-                    Section {
-                        Button {
-                            showQuickGuide = true
-                        } label: {
-                            Label {
-                                Text("Quick Guide")
-                                    .tint(.primary)
-                            } icon: {
-                                Image(systemName: "questionmark.circle")
-                                    .foregroundStyle(.blue)
-                                .frame(width: iconWidth)}
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .trailing) { settingsRowChevron }
-                        Button {
-                            showFAQ = true
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "text.book.closed")
-                                    .foregroundStyle(.blue)
-                                    .frame(width: iconWidth)
-                                Text("FAQ")
-                                    .tint(.primary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .trailing) { settingsRowChevron }
-                    }
-                    .listRowBackground(Color(.systemBackground).opacity(0.3))
                     }
 
                     if selectedCategory == .general {
@@ -1016,26 +996,6 @@ Attivazione: \(triggerInfo)
 
                     }
 
-                    if selectedCategory == .help {
-                    Section {
-                        NavigationLink {
-                            ExportDiagnosticsView()
-                        } label: {
-                            Label {
-                                Text("Diagnostics")
-                                    .foregroundStyle(.primary)
-                            } icon: {
-                                Image(systemName: "waveform.path.ecg.magnifyingglass")
-                                    .foregroundStyle(.orange)
-                                    .frame(width: iconWidth)
-                            }
-                        }
-                    }
-                    
-                    .listRowBackground(Color(.systemBackground).opacity(0.3))
-                    
-                    }
-
                     if selectedCategory == .info {
                     Section {
                             VStack(alignment: .leading, spacing: 6) {
@@ -1152,6 +1112,24 @@ Attivazione: \(triggerInfo)
                             withAnimation(.snappy) { selectedCategory = nil }
                         } label: {
                             Label("Settings", systemImage: "chevron.left")
+                        }
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button {
+                                showQuickGuide = true
+                            } label: {
+                                Label("Quick Guide", systemImage: "book")
+                            }
+
+                            Button {
+                                showFAQ = true
+                            } label: {
+                                Label("FAQ", systemImage: "text.book.closed")
+                            }
+                        } label: {
+                            Text("Help")
                         }
                     }
                 }

@@ -599,7 +599,7 @@ struct FAQView: View {
                 prompt: String(localized: "Search FAQ")
             )
             .scrollDismissesKeyboard(.immediately)
-            .navigationTitle(String(localized: "Help"))
+            .navigationTitle(String(localized: "FAQ"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
