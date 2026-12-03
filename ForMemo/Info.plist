@@ -14,7 +14,7 @@
 		<key>iCloud.corradini.armando.NewTask</key>
 		<dict>
 			<key>NSUbiquitousContainerIsDocumentScopePublic</key>
-			<true/>
+			<false/>
 			<key>NSUbiquitousContainerName</key>
 			<string>ForMemo</string>
 			<key>NSUbiquitousContainerSupportedFolderLevels</key>
