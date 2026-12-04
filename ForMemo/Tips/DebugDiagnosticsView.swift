@@ -47,8 +47,8 @@ struct DebugDiagnosticsView: View {
 
                 Text(
                     isRunning
-                        ? "Test \(results.count + 1)/218 — \(currentTestTitle ?? "Preparazione…")"
-                        : "Progressione: \(results.count)/218 test completati"
+                        ? "Test \(results.count + 1)/221 — \(currentTestTitle ?? "Preparazione…")"
+                        : "Progressione: \(results.count)/221 test completati"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -245,6 +245,41 @@ struct DebugDiagnosticsView: View {
 
         currentReportIsComplete = true
         appendCurrentReportToUnifiedFile()
+    }
+
+    /// Verifies restore creates a configured alarm when no AlarmKit entry exists.
+    private func testAlarmRestoreSchedulesMissingAlarm() async throws -> String {
+        let manager = ForMemoAlarmManager.shared
+        guard manager.authorizationState() == .authorized else {
+            throw DiagnosticFailure.assertion("Test non eseguibile: AlarmKit non è autorizzato; nessuna sveglia è stata creata.")
+        }
+
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+        let id = UUID()
+        let deadline = Date.now.addingTimeInterval(10_800)
+        let task = TodoTask(id: id, title: "DEBUG-ONLY restore missing AlarmKit alarm", deadLine: deadline)
+        task.isDebugTask = true
+        task.alarmEnabled = true
+        context.insert(task)
+
+        do {
+            try context.save()
+            try assertDiagnosticAlarmIDs([id], allShouldBeScheduled: false)
+            await manager.restoreMissingConfiguredAlarms(tasks: [task])
+            try assertDiagnosticAlarmDate(id: id, expectedDate: deadline)
+        } catch {
+            await manager.cancelAlarms(ids: [id])
+            context.delete(task)
+            try? context.save()
+            throw error
+        }
+
+        await manager.cancelAlarms(ids: [id])
+        try assertDiagnosticAlarmIDs([id], allShouldBeScheduled: false)
+        context.delete(task)
+        try context.save()
+        return "restoreMissingConfiguredAlarms ha creato la sveglia assente usando il task autorevole salvato in uno store SwiftData isolato; verificata la data .fixed in AlarmKit e completata la cancellazione mirata dell'UUID."
     }
 
     /// Performs a read-only orphan inventory against the persistent app store.
@@ -771,6 +806,12 @@ struct DebugDiagnosticsView: View {
         }
         await runTest("CRUD documento SwiftData") { try testDocumentCRUD() }
         await runTest("File allegato temporaneo: lettura e pulizia") { try await testAttachmentImportAndCleanup() }
+        await runTest("AttachmentImporter produzione: importazione locale verificata e cleanup") {
+            try await testAttachmentImporterProductionImportAndCleanup()
+        }
+        await runTest("AttachmentImporter produzione: rifiuto file vuoto senza residui") {
+            try await testAttachmentImporterRejectsEmptyFile()
+        }
         await runTest("Coda notifiche di sistema (sola lettura)") { try await testPendingNotifications() }
         await runTest("Integrazione notifiche: crea, verifica, elimina") { try await testNotificationCreateAndCleanup() }
         await runTest("Refill reale notifiche: libera slot e inserisce prossimo evento") { try await testNotificationRefillIntegration() }
@@ -858,6 +899,9 @@ struct DebugDiagnosticsView: View {
         
         await runTest("AlarmKit produzione: restore riallinea una data già programmata") {
             try await testAlarmRestoreCorrectsExistingDate()
+        }
+        await runTest("AlarmKit produzione: restore programma una sveglia mancante") {
+            try await testAlarmRestoreSchedulesMissingAlarm()
         }
 
         // Asset Recovery: fault injection sul coordinamento di produzione.
@@ -5068,6 +5112,81 @@ struct DebugDiagnosticsView: View {
             throw DiagnosticFailure.assertion("Il file temporaneo non è stato eliminato.")
         }
         return "File temporaneo scritto, copiato, letto, confrontato ed eliminato; nessuna directory allegati ForMemo o iCloud toccata."
+    }
+
+    /// Exercises AttachmentImporter itself with UUID-owned files and a disposable source.
+    /// The production local/cloud destinations are cleaned by the same draft cleanup API.
+    private func testAttachmentImporterProductionImportAndCleanup() async throws -> String {
+        let sourceFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ForMemoImporterSource-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sourceFolder) }
+
+        let source = sourceFolder.appendingPathComponent("diagnostic-\(UUID().uuidString).txt")
+        let payload = Data("ForMemo production AttachmentImporter diagnostic".utf8)
+        try payload.write(to: source, options: .atomic)
+
+        let task = TodoTask(title: "DEBUG-ONLY AttachmentImporter draft")
+        let attachment = try await AttachmentImporter.addAttachment(from: source, to: task)
+        defer { AttachmentImporter.deleteUncommittedAttachmentFile(relativePath: attachment.relativePath) }
+
+        guard (task.attachments ?? []).isEmpty else {
+            throw DiagnosticFailure.assertion("L'importazione draft ha modificato la relazione del task prima del salvataggio.")
+        }
+        guard let localDirectory = AssetDirectoryCoordinator.localDirectory(for: .taskAttachments) else {
+            throw DiagnosticFailure.assertion("Directory locale TaskAttachments non disponibile dopo l'importazione.")
+        }
+        let importedURL = localDirectory.appendingPathComponent(attachment.relativePath, isDirectory: false)
+        guard FileManager.default.fileExists(atPath: importedURL.path),
+              FileManager.default.isReadableFile(atPath: importedURL.path),
+              try Data(contentsOf: importedURL) == payload else {
+            throw DiagnosticFailure.assertion("Il file importato dal percorso di produzione non coincide con la sorgente o non è leggibile.")
+        }
+
+        AttachmentImporter.deleteUncommittedAttachmentFile(relativePath: attachment.relativePath)
+        guard !FileManager.default.fileExists(atPath: importedURL.path) else {
+            throw DiagnosticFailure.assertion("Il cleanup di produzione non ha rimosso il file locale importato.")
+        }
+        return "AttachmentImporter.addAttachment ha creato e verificato il file nella directory locale di produzione; il draft è rimasto scollegato dal task e deleteUncommittedAttachmentFile ha rimosso il file UUID. Il cleanup è ripetuto in defer per sicurezza."
+    }
+
+    /// Verifies the production importer rejects zero-byte files before exposing a model.
+    private func testAttachmentImporterRejectsEmptyFile() async throws -> String {
+        let sourceFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ForMemoImporterEmpty-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sourceFolder) }
+
+        let fileName = "diagnostic-empty-\(UUID().uuidString).txt"
+        let source = sourceFolder.appendingPathComponent(fileName)
+        try Data().write(to: source, options: .atomic)
+
+        guard let localDirectory = AssetDirectoryCoordinator.localDirectory(for: .taskAttachments) else {
+            throw DiagnosticFailure.assertion("Directory locale TaskAttachments non disponibile.")
+        }
+        let matchingBefore = (try? FileManager.default.contentsOfDirectory(at: localDirectory, includingPropertiesForKeys: nil))?
+            .filter { $0.lastPathComponent.hasSuffix(fileName) } ?? []
+        guard matchingBefore.isEmpty else {
+            throw DiagnosticFailure.assertion("Collisione inattesa con un file diagnostico preesistente.")
+        }
+
+        let task = TodoTask(title: "DEBUG-ONLY empty AttachmentImporter draft")
+        do {
+            _ = try await AttachmentImporter.addAttachment(from: source, to: task)
+            throw DiagnosticFailure.assertion("AttachmentImporter ha accettato un file vuoto.")
+        } catch let failure as DiagnosticFailure {
+            throw failure
+        } catch {
+            // Expected: production importer rejects the zero-byte copy.
+        }
+
+        let matchingAfter = (try? FileManager.default.contentsOfDirectory(at: localDirectory, includingPropertiesForKeys: nil))?
+            .filter { $0.lastPathComponent.hasSuffix(fileName) } ?? []
+        guard matchingAfter.isEmpty else {
+            matchingAfter.forEach { try? FileManager.default.removeItem(at: $0) }
+            throw DiagnosticFailure.assertion("Il rifiuto del file vuoto ha lasciato copie residue nella directory di produzione.")
+        }
+        return "Il percorso reale AttachmentImporter ha rifiutato il file da zero byte e non ha lasciato copie nella directory TaskAttachments. Nessun record SwiftData è stato inserito."
     }
 
     private func testPendingNotifications() async throws -> String {
