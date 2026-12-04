@@ -2573,7 +2573,7 @@ struct EmptySectionView: View {
 
             HStack(alignment: .top, spacing: 12) {
 
-              Image(systemName: "eye")
+              Image(systemName: "eye.slash")
 
                 .foregroundStyle(.blue)
 
