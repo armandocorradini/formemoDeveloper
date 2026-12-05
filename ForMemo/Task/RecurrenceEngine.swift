@@ -623,8 +623,16 @@ struct RecurrenceEngine {
 
         task.snoozeUntil = nil
         task.manualSnoozeUntil = nil
-        
-        
+
+        // Preserve the legacy task's existing attachments as the propagation
+        // source for the newly migrated recurrence series. The manager stores
+        // one logical rule per attachment; it does not duplicate physical files.
+        try RecurringAttachmentManager.configurePropagation(
+            for: task.attachments ?? [],
+            from: task,
+            in: context
+        )
+
         return try materializeFutureOccurrences(
             for: task,
             in: context,

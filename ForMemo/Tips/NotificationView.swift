@@ -85,6 +85,7 @@ struct NotificationView: View {
     @State private var isInfoPresented = false
     @State private var isLoading = true
     @State private var hasLoadedNotifications = false
+    @State private var taskChangeReload: Task<Void, Never>?
     @Query private var documents: [DocumentItem]
     @Query private var tasks: [TodoTask]
     
@@ -125,7 +126,7 @@ struct NotificationView: View {
 
                                 Button {
                                     Task {
-                                        await refreshAndReload()
+                                        await loadPendingNotifications()
                                     }
                                 } label: {
                                     Image(systemName: "arrow.clockwise")
@@ -276,8 +277,12 @@ struct NotificationView: View {
                 for: .taskDidChange
             )
         ) { _ in
-            Task {
-                await refreshAndReload()
+            taskChangeReload?.cancel()
+            taskChangeReload = Task { @MainActor in
+                // Coalesce bursts of task-change events into one screen reload.
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                await loadPendingNotifications()
             }
         }
     }
@@ -414,24 +419,17 @@ struct NotificationView: View {
         )
     }
     
-    // MARK: - Refresh
-    
-    @MainActor
-    private func refreshAndReload() async {
-        await NotificationManager.shared.refreshAndWait(
-            force: true
-        )
-        
-        await loadPendingNotifications()
-    }
-    
     // MARK: - Load Pending Notifications
     
     @MainActor
     private func loadPendingNotifications() async {
         print("🔵 NotificationView: loadPendingNotifications START")
         
-        isLoading = true
+        // Keep the existing list visible during background refreshes.
+        // Show the loading indicator only for the initial empty state.
+        if pending.isEmpty {
+            isLoading = true
+        }
         
         let center = UNUserNotificationCenter.current()
         let requests = await center.pendingNotificationRequests()
