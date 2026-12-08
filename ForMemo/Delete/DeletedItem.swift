@@ -23,6 +23,7 @@ final class DeletedItem {
     var completedAt: Date?
     var reminderOffsetMinutes: Int?
     var excludeGlobalNotification: Bool = false
+    var alarmEnabled: Bool = false
     var locationName: String?
     var locationLatitude: Double?
     var locationLongitude: Double?
@@ -613,6 +614,7 @@ extension DeletedItem {
                 locationLongitude: locationLongitude,
                 priorityRaw: priorityRaw ?? 0
             )
+            task.alarmEnabled = alarmEnabled
             
             task.mainTagRaw = mainTagRaw
 

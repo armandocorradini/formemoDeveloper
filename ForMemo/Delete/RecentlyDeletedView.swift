@@ -334,7 +334,9 @@ var body: some View {
                         Task { @MainActor in
                             var attachmentUnavailable = false
                             var restoreFailed = false
-
+                            
+                            var restoredTaskIDs: [UUID] = []
+                            
                             let selectedItems = items
                                 .filter { selection.contains($0.id) }
                                 .sorted { lhs, rhs in
@@ -371,9 +373,12 @@ var body: some View {
 
                                 let result = await item.restoreWithResultAsync(in: context)
                                 if result.isSuccess {
+                                    if item.type == "task", let taskID = item.taskID {
+                                        restoredTaskIDs.append(taskID)
+                                    }
+
                                     context.delete(item)
-                                } else {
-                                    restoreFailed = true
+                                } else {                                    restoreFailed = true
                                     if case .attachmentUnavailable = result {
                                         attachmentUnavailable = true
                                     }
@@ -381,8 +386,23 @@ var body: some View {
                             }
 
                             let saved = context.safeSave(operation: "RecentlyDeletedAction")
+
                             if saved {
                                 selection.removeAll()
+
+                                if !restoredTaskIDs.isEmpty {
+                                    let restoredIDs = Set(restoredTaskIDs)
+
+                                    if let allTasks = try? context.fetch(FetchDescriptor<TodoTask>()) {
+                                        let restoredTasks = allTasks.filter {
+                                            restoredIDs.contains($0.id)
+                                        }
+
+                                        _ = await ForMemoAlarmManager.shared.synchronize(tasks: restoredTasks, in: context)
+                                    }
+                                }
+
+                                NotificationManager.shared.refresh()
                             } else {
                                 restoreFailed = true
                             }
@@ -418,12 +438,26 @@ var body: some View {
     
     private func restoreSingleItem(_ item: DeletedItem) {
         Task { @MainActor in
+            let restoredTaskID = item.type == "task" ? item.taskID : nil
             let result = await item.restoreWithResultAsync(in: context)
 
             if result.isSuccess {
                 context.delete(item)
                 let saved = context.safeSave(operation: "RecentlyDeletedRestoreSingle")
-                if !saved {
+
+                if saved {
+                    if let restoredTaskID {
+                        let descriptor = FetchDescriptor<TodoTask>(
+                            predicate: #Predicate { $0.id == restoredTaskID }
+                        )
+
+                        if let restoredTask = try? context.fetch(descriptor).first {
+                            _ = await ForMemoAlarmManager.shared.synchronize(task: restoredTask, in: context)
+                        }
+                    }
+
+                    NotificationManager.shared.refresh()
+                } else {
                     restoreAlertMessage = String(localized: "The item could not be restored. It may already exist or some required data may be unavailable. The item remains in Recently Deleted.")
                 }
             } else if case .attachmentUnavailable = result {

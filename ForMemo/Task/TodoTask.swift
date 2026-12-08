@@ -343,6 +343,7 @@ extension TodoTask {
         item.completedAt = task.completedAt
         item.reminderOffsetMinutes = task.reminderOffsetMinutes
         item.excludeGlobalNotification = task.excludeGlobalNotification
+        item.alarmEnabled = task.alarmEnabled
         item.locationName = task.locationName
         item.locationLatitude = task.locationLatitude
         item.locationLongitude = task.locationLongitude
