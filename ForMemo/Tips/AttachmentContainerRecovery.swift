@@ -248,14 +248,23 @@ enum AttachmentContainerRecovery {
 
         let fm = FileManager.default
 
-        guard
-            let items = try? fm.contentsOfDirectory(
+        // Enumerate hidden items too. A directory is removable only when the
+        // filesystem confirms that it contains absolutely no entries.
+        let items: [URL]
+        do {
+            items = try fm.contentsOfDirectory(
                 at: directory,
                 includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ),
-            items.isEmpty
-        else {
+                options: []
+            )
+        } catch {
+            AppLogger.persistence.error(
+                "Asset Recovery: unable to verify contents of \(directory.lastPathComponent): \(error.localizedDescription, privacy: .public)"
+            )
+            return
+        }
+
+        guard items.isEmpty else {
             return
         }
 
@@ -269,7 +278,7 @@ enum AttachmentContainerRecovery {
         } catch {
 
             AppLogger.persistence.error(
-                "Asset Recovery: unable to remove \(directory.lastPathComponent)"
+                "Asset Recovery: unable to remove \(directory.lastPathComponent): \(error.localizedDescription, privacy: .public)"
             )
         }
     }

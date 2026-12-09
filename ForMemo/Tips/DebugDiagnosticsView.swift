@@ -55,6 +55,20 @@ struct DebugDiagnosticsView: View {
                 .textSelection(.enabled)
             }
 
+            Section("Asset Recovery — inventario") {
+                Button {
+                    Task { await runDuplicateAssetInventory() }
+                } label: {
+                    Label("Inventario cartelle duplicate (sola lettura)", systemImage: "doc.text.magnifyingglass")
+                }
+                .disabled(isRunning)
+
+                Text("Elenca file e sottocartelle nei contenitori duplicati, date disponibili, dimensioni, stato di download iCloud, presenza nella cartella principale e riferimenti SwiftData. Non sposta, copia o elimina alcun elemento e non avvia la riparazione.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+
             Section("Test di recupero SwiftData") {
                 Button(role: .destructive) {
                     showPersistenceFailureConfirmation = true
@@ -280,6 +294,188 @@ struct DebugDiagnosticsView: View {
         context.delete(task)
         try context.save()
         return "restoreMissingConfiguredAlarms ha creato la sveglia assente usando il task autorevole salvato in uno store SwiftData isolato; verificata la data .fixed in AlarmKit e completata la cancellazione mirata dell'UUID."
+    }
+
+    /// Inventario ricorsivo in sola lettura dei contenitori duplicati iCloud.
+    /// Non legge il contenuto dei file: evita di forzare il download dei placeholder iCloud.
+    private func runDuplicateAssetInventory() async {
+        guard !isRunning else { return }
+        isRunning = true
+        beginCurrentReport(scope: "sola lettura")
+        defer {
+            isRunning = false
+            currentTestTitle = nil
+        }
+
+        await runTest("Inventario cartelle duplicate iCloud — sola lettura") {
+            try duplicateAssetInventoryReport()
+        }
+
+        currentReportIsComplete = true
+        appendCurrentReportToUnifiedFile()
+    }
+
+    private func duplicateAssetInventoryReport() throws -> String {
+        let fileManager = FileManager.default
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var lines: [String] = [
+            "INVENTARIO ASSET DUPLICATI — SOLA LETTURA",
+            "Data rilevazione: \(formatter.string(from: .now))",
+            "Nota: le date di creazione/modifica sono metadati del file e non provano quando è stata creata la cartella.",
+            "Nota: il contenuto dei file non viene letto; nessun download iCloud viene richiesto intenzionalmente.",
+            ""
+        ]
+
+        var totalFiles = 0
+        var totalBytes: Int64 = 0
+        var duplicateFolderCount = 0
+
+        for container in [AssetContainer.task, .wallet, .document] {
+            let directories = try AttachmentContainerRecovery.attachmentDirectories(container: container)
+            guard let canonical = directories.first(where: { $0.lastPathComponent == container.rawValue }) else {
+                if directories.count > 1 {
+                    lines.append("\n\(container.rawValue): cartella principale non trovata; inventario interrotto per questo contenitore.")
+                }
+                continue
+            }
+
+            let duplicates = directories
+                .filter { $0.lastPathComponent != container.rawValue && $0.lastPathComponent != "\(container.rawValue)_Trash" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            guard !duplicates.isEmpty else { continue }
+
+            duplicateFolderCount += duplicates.count
+            let validNames = try AssetRecoveryCoordinator.validRelativePaths(for: container, context: modelContext)
+            let canonicalFiles = try inventoryFiles(in: canonical, fileManager: fileManager)
+            let canonicalByName = Dictionary(canonicalFiles.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+
+            lines.append("\n===== CONTENITORE: \(container.rawValue) =====")
+            lines.append("Cartella principale: \(canonical.lastPathComponent)")
+            lines.append("File nella cartella principale: \(canonicalFiles.count)")
+
+            for duplicate in duplicates {
+                let folderValues = try duplicate.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+                lines.append("\n--- CARTELLA DUPLICATA: \(duplicate.lastPathComponent) ---")
+                lines.append("Cartella creata: \(folderValues.creationDate.map(formatter.string(from:)) ?? "non disponibile")")
+                lines.append("Cartella modificata: \(folderValues.contentModificationDate.map(formatter.string(from:)) ?? "non disponibile")")
+                let entries = try inventoryFiles(in: duplicate, fileManager: fileManager)
+                lines.append("File rilevati: \(entries.count)")
+
+                if entries.isEmpty {
+                    lines.append("(nessun file rilevato)")
+                    continue
+                }
+
+                for entry in entries.sorted(by: { $0.relativePath < $1.relativePath }) {
+                    totalFiles += 1
+                    totalBytes += Int64(entry.size ?? 0)
+                    let referenceState = validNames.contains(entry.name) ? "REFERENZIATO in SwiftData/Recently Deleted" : "NON REFERENZIATO dalla whitelist SwiftData"
+                    let canonicalState: String
+                    if let existing = canonicalByName[entry.name] {
+                        if let sourceSize = entry.size, let destinationSize = existing.size {
+                            canonicalState = sourceSize == destinationSize
+                                ? "stesso nome presente nella principale; dimensione uguale (contenuto non confrontato)"
+                                : "stesso nome presente nella principale; DIMENSIONE DIVERSA"
+                        } else {
+                            canonicalState = "stesso nome presente nella principale; dimensione non disponibile"
+                        }
+                    } else {
+                        canonicalState = "nome non presente nella cartella principale"
+                    }
+
+                    lines.append("File: \(entry.relativePath)")
+                    lines.append("  Dimensione: \(entry.size.map { String($0) + " byte" } ?? "non disponibile")")
+                    lines.append("  Creato: \(entry.creationDate.map(formatter.string(from:)) ?? "non disponibile")")
+                    lines.append("  Modificato: \(entry.modificationDate.map(formatter.string(from:)) ?? "non disponibile")")
+                    lines.append("  iCloud: \(entry.iCloudStatus)")
+                    lines.append("  Riferimento: \(referenceState)")
+                    lines.append("  Confronto cartella principale: \(canonicalState)")
+                }
+            }
+        }
+
+        lines.append("\n===== RIEPILOGO =====")
+        lines.append("Cartelle duplicate: \(duplicateFolderCount)")
+        lines.append("File nelle cartelle duplicate: \(totalFiles)")
+        lines.append("Dimensione totale disponibile: \(totalBytes) byte")
+        lines.append("Nessun file o record SwiftData è stato modificato.")
+        return lines.joined(separator: "\n")
+    }
+
+    private struct AssetInventoryEntry {
+        let name: String
+        let relativePath: String
+        let size: Int?
+        let creationDate: Date?
+        let modificationDate: Date?
+        let iCloudStatus: String
+    }
+
+    private func inventoryFiles(in directory: URL, fileManager: FileManager) throws -> [AssetInventoryEntry] {
+        var enumerationError: Error?
+        guard let enumerator = fileManager.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [
+                .isDirectoryKey,
+                .fileSizeKey,
+                .creationDateKey,
+                .contentModificationDateKey,
+                .isUbiquitousItemKey,
+                .ubiquitousItemDownloadingStatusKey
+            ],
+            options: [.skipsHiddenFiles],
+            errorHandler: { _, error in
+                enumerationError = error
+                return false
+            }
+        ) else {
+            throw NSError(domain: "ForMemo.AssetInventory", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "Impossibile enumerare \(directory.lastPathComponent)."])
+        }
+
+        var entries: [AssetInventoryEntry] = []
+        for case let url as URL in enumerator {
+            let values = try url.resourceValues(forKeys: [
+                .isDirectoryKey,
+                .fileSizeKey,
+                .creationDateKey,
+                .contentModificationDateKey,
+                .isUbiquitousItemKey,
+                .ubiquitousItemDownloadingStatusKey
+            ])
+            guard values.isDirectory != true else { continue }
+            let relativePath = String(url.path.dropFirst(directory.path.count + 1))
+            let iCloudStatus: String
+            if values.isUbiquitousItem == true {
+                iCloudStatus = {
+                    switch values.ubiquitousItemDownloadingStatus {
+                    case .current:
+                        return "elemento iCloud aggiornato e disponibile"
+                    case .downloaded:
+                        return "elemento iCloud scaricato"
+                    case .notDownloaded:
+                        return "elemento iCloud non scaricato"
+                    default:
+                        return "stato download iCloud non disponibile"
+                    }
+                }()
+            } else {
+                iCloudStatus = "non identificato come elemento ubiquo"
+            }
+            entries.append(AssetInventoryEntry(
+                name: url.lastPathComponent,
+                relativePath: relativePath,
+                size: values.fileSize,
+                creationDate: values.creationDate,
+                modificationDate: values.contentModificationDate,
+                iCloudStatus: iCloudStatus
+            ))
+        }
+        if let enumerationError {
+            throw enumerationError
+        }
+        return entries
     }
 
     /// Performs a read-only orphan inventory against the persistent app store.

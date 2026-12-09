@@ -221,7 +221,7 @@ struct TaskTabView: View {
                         Text("Repair")
                     ) {
 
-                        AssetRecoveryCoordinator.recoverAutomaticallyIfNeeded(
+                        _ = AssetRecoveryCoordinator.repairAll(
                             context: modelContext
                         )
 
