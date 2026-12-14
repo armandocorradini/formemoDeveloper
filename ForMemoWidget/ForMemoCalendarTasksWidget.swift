@@ -30,9 +30,7 @@ private struct CalendarTasksProvider: TimelineProvider {
         let calendar = Calendar.current
         var refreshDates: Set<Date> = [now]
 
-        // Keep daily refreshes, but avoid creating a separate timeline entry
-        // for every deadline. Frequent recurring tasks can otherwise make the
-        // timeline unnecessarily large.
+        // Keep the existing daily refreshes for the 42-day calendar grid.
         for offset in 1...42 {
             if let day = calendar.date(
                 byAdding: .day,
@@ -41,6 +39,50 @@ private struct CalendarTasksProvider: TimelineProvider {
             ) {
                 refreshDates.insert(day)
             }
+        }
+
+        // A day dot only needs to change once: immediately after the first
+        // task deadline of that day passes. This bounds deadline entries to
+        // one per visible calendar day, regardless of how many tasks exist.
+        var monthComponents = calendar.dateComponents([.year, .month], from: now)
+        monthComponents.day = 1
+        let monthStart = calendar.date(from: monthComponents)
+            ?? calendar.startOfDay(for: now)
+        let weekday = calendar.component(.weekday, from: monthStart)
+        let leadingDays = (weekday - 2 + 7) % 7 // Monday is the first weekday.
+        let gridStart = calendar.date(
+            byAdding: .day,
+            value: -leadingDays,
+            to: monthStart
+        ) ?? monthStart
+
+        let gridEnd = calendar.date(byAdding: .day, value: 42, to: gridStart)
+            ?? gridStart.addingTimeInterval(42 * 86_400)
+
+        var firstDeadlineByDay: [Date: Date] = [:]
+        for task in snapshot?.tasks ?? [] {
+            guard !task.isCompleted,
+                  let deadline = task.deadline,
+                  deadline > now,
+                  deadline >= gridStart,
+                  deadline < gridEnd else {
+                continue
+            }
+
+            let day = calendar.startOfDay(for: deadline)
+            if let currentFirst = firstDeadlineByDay[day] {
+                if deadline < currentFirst {
+                    firstDeadlineByDay[day] = deadline
+                }
+            } else {
+                firstDeadlineByDay[day] = deadline
+            }
+        }
+
+        for firstDeadline in firstDeadlineByDay.values {
+            // The UI uses a strict deadline < entry.date comparison.
+            // One second ensures the task is considered expired.
+            refreshDates.insert(firstDeadline.addingTimeInterval(1))
         }
 
         let sortedEntryDates = refreshDates.sorted()
@@ -246,7 +288,7 @@ private struct CalendarTasksWidgetView: View {
             guard calendar.isDate(day, inSameDayAs: startOfToday) else { return false }
 
             let dueToday = tasks(on: startOfToday)
-            return !dueToday.isEmpty && dueToday.allSatisfy { task in
+            return dueToday.contains { task in
                 guard let deadline = task.deadline else { return false }
                 return deadline < entry.date
             }
@@ -380,8 +422,8 @@ struct ForMemoCalendarTasksWidget: Widget {
     }
 }
 
-#Preview(as: .systemSmall) {
-    ForMemoCalendarTasksWidget()
-} timeline: {
-    CalendarTasksEntry(date: .now, snapshot: TaskWidgetSnapshotStore.load())
-}
+//#Preview(as: .systemSmall) {
+//    ForMemoCalendarTasksWidget()
+//} timeline: {
+//    CalendarTasksEntry(date: .now, snapshot: TaskWidgetSnapshotStore.load())
+//}
