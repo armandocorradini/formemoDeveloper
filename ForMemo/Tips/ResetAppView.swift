@@ -3,7 +3,6 @@ import AlarmKit
 import SwiftData
 import UserNotifications
 import os
-import CloudKit
 
 @MainActor
 enum ResetAppCommit {
@@ -106,6 +105,33 @@ struct ResetAppView: View {
         }
     }
     
+    // Reset events are mirrored to the exported diagnostics file and to the
+    // unified system log so that a shared diagnostic report contains the full
+    // reset timeline.
+    @MainActor
+    private func logResetNotice(_ message: String) {
+        AppLogger.persistence.notice("\(message)")
+        DebugLog.write(message)
+    }
+
+    @MainActor
+    private func logResetDebug(_ message: String) {
+        AppLogger.persistence.debug("\(message)")
+        DebugLog.write(message)
+    }
+
+    @MainActor
+    private func logResetError(_ message: String) {
+        AppLogger.persistence.error("\(message)")
+        DebugLog.write(message)
+    }
+
+    @MainActor
+    private func logResetFault(_ message: String) {
+        AppLogger.persistence.fault("\(message)")
+        DebugLog.write(message)
+    }
+
     // 🔥 ENTRY POINT SICURO
     private func startDelete() {
 
@@ -114,57 +140,89 @@ struct ResetAppView: View {
         isDeleting = true
 
         Task { @MainActor in
-            
+
             defer {
                 isDeleting = false
             }
 
-            do {
-                
-                try PersistenceOperationCoordinator.shared.begin(.reset)
-                let resetDirectories = resetDirectories()
+            var currentPhase = "begin"
+            let resetStartedAt = Date()
 
+            @MainActor
+            func logPhaseStart(_ phase: String) -> Date {
+                currentPhase = phase
+                logResetNotice("RESET PHASE — \(phase) started")
+                return Date()
+            }
+
+            @MainActor
+            func logPhaseEnd(_ phase: String, startedAt: Date) {
+                logResetNotice(
+                    "RESET PHASE — \(phase) completed in \(Date().timeIntervalSince(startedAt))s"
+                )
+            }
+
+            do {
+                var phaseStart = logPhaseStart("coordinator begin")
+                try PersistenceOperationCoordinator.shared.begin(.reset)
+                logPhaseEnd("coordinator begin", startedAt: phaseStart)
+
+                phaseStart = logPhaseStart("directory discovery")
+                let resetDirectories = resetDirectories()
+                logPhaseEnd("directory discovery", startedAt: phaseStart)
+
+                phaseStart = logPhaseStart("local data deletion and AlarmKit cleanup")
                 let didDeleteLocalData = try await deleteAllData(
                     directories: resetDirectories
                 )
+                logPhaseEnd("local data deletion and AlarmKit cleanup", startedAt: phaseStart)
 
+                phaseStart = logPhaseStart("local database verification")
                 try verifyResetState()
+                logPhaseEnd("local database verification", startedAt: phaseStart)
 
-                // Let Core Data + CloudKit mirroring finish exporting the
-                // local deletions. If the local store was already empty,
-                // no export is required.
+                // Core Data + CloudKit mirroring owns the remote deletion.
+                // Do not enumerate the Core Data zone's complete change
+                // history: that history can be large even when no records
+                // remain, and is not a measure of the current zone contents.
+                phaseStart = logPhaseStart("CloudKit mirroring settlement")
                 try await PersistenceOperationCoordinator.shared.waitForSettlement(
                     requireExport: didDeleteLocalData,
                     directoriesThatMustBeEmpty: resetDirectories
                 )
+                logPhaseEnd("CloudKit mirroring settlement", startedAt: phaseStart)
 
-                // CloudKit reset: the Core Data mirroring stack has now
-                // settled. The deployed Core Data zone is visible in CloudKit
-                // as com.apple.coredata.cloudkit.zone. We enumerate that zone
-                // through record-zone changes instead of CKQuery, so no
-                // recordName queryable index is required.
-                try await purgeCloudKitCoreDataZone()
-
-                // The explicit CloudKit purge has completed. Do not wait for
-                // a second mirroring settlement here: that settlement can
-                // remain pending after CloudKit is already empty and would
-                // incorrectly make the reset fail by timeout.
-                AppLogger.persistence.notice(
-                    "☁️ RESET CLOUDKIT — Core Data zone purge completed"
+                // A successful export plus an empty local store is the
+                // completion criterion for the SwiftData-backed reset.
+                // Verify again after mirroring in case a remote import raced
+                // with the local deletion.
+                phaseStart = logPhaseStart("post-mirroring database verification")
+                try verifyResetState()
+                logPhaseEnd("post-mirroring database verification", startedAt: phaseStart)
+                logResetNotice(
+                    "☁️ RESET CLOUDKIT — mirroring settled; local store remains empty"
                 )
 
+                phaseStart = logPhaseStart("physical file purge")
                 try await purgePhysicalFilesUntilEmpty(
                     directories: resetDirectories
                 )
+                logPhaseEnd("physical file purge", startedAt: phaseStart)
 
+                phaseStart = logPhaseStart("physical storage verification")
                 try verifyPhysicalResetState(
                     directories: resetDirectories
                 )
+                logPhaseEnd("physical storage verification", startedAt: phaseStart)
 
                 deletionMessage = "All data has been deleted successfully."
 
                 PersistenceOperationCoordinator.shared.finish()
 
+                logResetNotice(
+                    "RESET COMPLETE — total duration: \(Date().timeIntervalSince(resetStartedAt))s"
+                )
+                DebugLog.flush()
                 isDeleting = false
                 dismiss()
 
@@ -172,183 +230,16 @@ struct ResetAppView: View {
                 PersistenceOperationCoordinator.shared.finish()
 
                 deletionMessage = error.localizedDescription
-                AppLogger.persistence.fault(
-                    "Reset did not complete: \(error.localizedDescription)"
+                logResetFault(
+                    "RESET FAILED — phase: \(currentPhase), elapsed: \(Date().timeIntervalSince(resetStartedAt))s, error: \(error.localizedDescription)"
                 )
+                DebugLog.flush()
 
                 isDeleting = false
             }
         }
     }
 
-    // MARK: - CloudKit Core Data Zone Purge
-
-    private func purgeCloudKitCoreDataZone() async throws {
-        guard FileManager.default.ubiquityIdentityToken != nil else {
-            AppLogger.persistence.notice(
-                "☁️ RESET CLOUDKIT — no iCloud identity, skipping server purge"
-            )
-            return
-        }
-
-        let container = CKContainer(
-            identifier: "iCloud.corradini.armando.NewTask"
-        )
-        let database = container.privateCloudDatabase
-        let zoneID = CKRecordZone.ID(
-            zoneName: "com.apple.coredata.cloudkit.zone",
-            ownerName: CKCurrentUserDefaultName
-        )
-
-        var changeToken: CKServerChangeToken? = nil
-        var page = 0
-
-        repeat {
-            page += 1
-
-            let result = try await database.recordZoneChanges(
-                inZoneWith: zoneID,
-                since: changeToken,
-                desiredKeys: [],
-                resultsLimit: 200
-            )
-
-            let recordIDs = result.modificationResultsByID.compactMap {
-                recordID, modificationResult -> CKRecord.ID? in
-
-                switch modificationResult {
-                case .success:
-                    return recordID
-                case .failure(let error):
-                    AppLogger.persistence.error(
-                        "☁️ RESET CLOUDKIT — unable to read record \(recordID.recordName): \(error.localizedDescription)"
-                    )
-                    return nil
-                }
-            }
-
-            AppLogger.persistence.notice(
-                "☁️ RESET CLOUDKIT — zone page \(page), records found: \(recordIDs.count), more: \(result.moreComing)"
-            )
-
-            if !recordIDs.isEmpty {
-                for batch in stride(from: 0, to: recordIDs.count, by: 200) {
-                    let end = min(batch + 200, recordIDs.count)
-                    let batchIDs = Array(recordIDs[batch..<end])
-
-                    let deleteResult = try await database.modifyRecords(
-                        saving: [],
-                        deleting: batchIDs,
-                        savePolicy: .ifServerRecordUnchanged,
-                        atomically: false
-                    )
-
-                    let failures = deleteResult.deleteResults.compactMap { recordID, result -> String? in
-                        if case .failure(let error) = result {
-                            // A concurrent deletion is already the desired state.
-                            if let ckError = error as? CKError,
-                               ckError.code == .unknownItem {
-                                return nil
-                            }
-
-                            return "\(recordID.recordName): \(error.localizedDescription)"
-                        }
-                        return nil
-                    }
-
-                    if !failures.isEmpty {
-                        throw ResetCloudKitError.recordDeletionFailed(failures.joined(separator: "; "))
-                    }
-                }
-            }
-
-            // IMPORTANT: recordZoneChanges() returns zone history, not a
-            // direct snapshot of the records currently present. Once a page
-            // contains no successful record modifications, there is nothing
-            // left for this reset to delete. Do not continue through the old
-            // change history: that was the cause of the reset continuing even
-            // after CloudKit was already empty.
-            if recordIDs.isEmpty {
-                AppLogger.persistence.notice(
-                    "☁️ RESET CLOUDKIT — no record modifications in current page; stopping purge"
-                )
-                return
-            }
-
-            changeToken = result.changeToken
-
-            if result.moreComing {
-                continue
-            }
-
-            return
-        } while true
-    }
-
-    private func verifyCloudKitCoreDataZoneIsEmpty() async throws {
-        guard FileManager.default.ubiquityIdentityToken != nil else {
-            return
-        }
-
-        let container = CKContainer(
-            identifier: "iCloud.corradini.armando.NewTask"
-        )
-        let database = container.privateCloudDatabase
-        let zoneID = CKRecordZone.ID(
-            zoneName: "com.apple.coredata.cloudkit.zone",
-            ownerName: CKCurrentUserDefaultName
-        )
-
-        var changeToken: CKServerChangeToken? = nil
-        var currentRecordIDs = Set<CKRecord.ID>()
-
-        repeat {
-            let result = try await database.recordZoneChanges(
-                inZoneWith: zoneID,
-                since: changeToken,
-                desiredKeys: [],
-                resultsLimit: 200
-            )
-
-            for (recordID, modificationResult) in result.modificationResultsByID {
-                if case .success = modificationResult {
-                    currentRecordIDs.insert(recordID)
-                }
-            }
-
-            for deletion in result.deletions {
-                currentRecordIDs.remove(deletion.recordID)
-            }
-
-            changeToken = result.changeToken
-
-            if result.moreComing {
-                continue
-            }
-
-            break
-        } while true
-
-        guard currentRecordIDs.isEmpty else {
-            throw ResetCloudKitError.zoneNotEmpty(currentRecordIDs.count)
-        }
-    }
-
-    private enum ResetCloudKitError: LocalizedError {
-        case recordDeletionFailed(String)
-        case zoneNotEmpty(Int)
-
-        var errorDescription: String? {
-            switch self {
-            case .recordDeletionFailed(let details):
-                return "CloudKit reset failed while deleting records: \(details)"
-            case .zoneNotEmpty(let count):
-                return "CloudKit reset could not be verified: \(count) records remain in the Core Data zone."
-            }
-        }
-    }
-    
-    
     @MainActor
     private func verifyResetState() throws {
 
@@ -721,23 +612,45 @@ struct ResetAppView: View {
                 modelContext.delete(item)
             }
 
+            logResetNotice(
+                "RESET LOCAL STORE — fetched records: recurringLinks=\(recurringAttachmentLinks.count), attachments=\(attachments.count), tasks=\(tasks.count), vaultItems=\(vaultItems.count), vaultSecrets=\(vaultSecrets.count), loyaltyCards=\(loyaltyCards.count), walletAssets=\(walletAssets.count), trips=\(tripLists.count), documentAssets=\(documentAssets.count), documents=\(documents.count), notes=\(notes.count), deletedItems=\(deletedItems.count)"
+            )
+
             // Commit the complete model reset before touching files, fingerprints,
             // notifications, or AlarmKit. A failed save leaves those resources intact.
+            let saveStartedAt = Date()
+            logResetNotice("RESET PHASE — SwiftData save started")
             try ResetAppCommit.save(modelContext)
+            logResetNotice(
+                "RESET PHASE — SwiftData save completed in \(Date().timeIntervalSince(saveStartedAt))s"
+            )
 
             DeletedFingerprintStore.clearAll()
 
             center.removeAllPendingNotificationRequests()
             center.removeAllDeliveredNotifications()
+
+            let alarmCleanupStartedAt = Date()
+            logResetNotice("RESET ALARMKIT — orphan cleanup started")
             await ForMemoAlarmManager.shared.removeOrphanedAlarms(tasks: [])
+            logResetNotice(
+                "RESET ALARMKIT — orphan cleanup returned in \(Date().timeIntervalSince(alarmCleanupStartedAt))s"
+            )
 
             // Physical cleanup is post-commit and may be retried by the reset
             // verification/purge phase if a provider temporarily refuses access.
             for directory in directories {
+                let directoryCleanupStartedAt = Date()
+                logResetNotice(
+                    "RESET FILES — cleanup started: \(directory.lastPathComponent)"
+                )
                 do {
                     try TaskAttachment.removeAllPhysicalFiles(in: directory)
+                    logResetNotice(
+                        "RESET FILES — cleanup completed: \(directory.lastPathComponent), duration=\(Date().timeIntervalSince(directoryCleanupStartedAt))s"
+                    )
                 } catch {
-                    AppLogger.persistence.error(
+                    logResetError(
                         "Reset committed, but physical cleanup will be retried for \(directory.lastPathComponent): \(error.localizedDescription)"
                     )
                 }
@@ -748,9 +661,9 @@ struct ResetAppView: View {
             do {
                 try await center.setBadgeCount(0)
             } catch {
-                AppLogger.notifications.error(
-                    "Reset committed, but the app badge could not be cleared: \(error.localizedDescription)"
-                )
+                let message = "RESET NOTIFICATIONS — reset committed, but the app badge could not be cleared: \(error.localizedDescription)"
+                AppLogger.notifications.error("\(message)")
+                DebugLog.write(message)
             }
 
             // 🔴 Refresh
@@ -761,7 +674,7 @@ struct ResetAppView: View {
         } catch {
             modelContext.rollback()
             deletionMessage = "Error deleting data: \(error.localizedDescription)"
-            AppLogger.persistence.fault(
+            logResetFault(
                 "Failed to delete data: \(error.localizedDescription)"
             )
             throw error

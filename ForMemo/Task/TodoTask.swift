@@ -127,7 +127,7 @@ enum TaskStatus {
 }
 
 enum TaskMainTag: String, CaseIterable, Identifiable, Codable {
-    case family, friends, freetime, health, home, pet, transport, travel, work, finance, errands
+    case family, friends, freetime, health, home, pet, person, shopping, transport, travel, work, finance, errands
 
     var id: String { rawValue }
 }
@@ -236,6 +236,8 @@ extension TaskMainTag {
         case .family:    return "tag.family"
         case .work:      return "tag.work"
         case .pet:       return "tag.pet"
+        case .person:     return "tag.person"
+        case .shopping:   return "tag.shopping"
         case .travel:    return "tag.travel"
         case .transport: return "tag.transport"
         case .home:      return "tag.home"
@@ -252,6 +254,8 @@ extension TaskMainTag {
         case .family:    return "suit.heart"
         case .work:      return "folder.badge.gearshape"
         case .pet:       return "pawprint"
+        case .person:     return "person"
+        case .shopping:   return "cart"
         case .travel:    return "airplane"
         case .transport: return "car.2"
         case .home:      return "house"
@@ -268,6 +272,8 @@ extension TaskMainTag {
         case .family:    return .pink
         case .work:      return .mint
         case .pet:       return .orange
+        case .person:     return .gray
+        case .shopping:   return .red
         case .travel:    return .cyan
         case .transport: return .teal
         case .home:      return .brown

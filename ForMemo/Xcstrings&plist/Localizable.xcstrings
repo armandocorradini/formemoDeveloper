@@ -37823,7 +37823,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "errands"
+            "value" : "Errands"
           }
         },
         "es" : {
@@ -37835,7 +37835,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "courses"
+            "value" : "Courses"
           }
         },
         "it" : {
@@ -37857,7 +37857,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "family"
+            "value" : "Family"
           }
         },
         "es" : {
@@ -37891,7 +37891,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "finance"
+            "value" : "Finance"
           }
         },
         "es" : {
@@ -37903,7 +37903,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "finance"
+            "value" : "Finance"
           }
         },
         "it" : {
@@ -37925,7 +37925,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "freetime"
+            "value" : "Freetime"
           }
         },
         "es" : {
@@ -37959,7 +37959,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "friends"
+            "value" : "Friends"
           }
         },
         "es" : {
@@ -37971,7 +37971,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "amis"
+            "value" : "Amis"
           }
         },
         "it" : {
@@ -37993,7 +37993,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "health"
+            "value" : "Health"
           }
         },
         "es" : {
@@ -38027,7 +38027,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "home"
+            "value" : "Home"
           }
         },
         "es" : {
@@ -38050,6 +38050,40 @@
         }
       }
     },
+    "tag.person" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Persönliches"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Person"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personal"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personnel"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personale"
+          }
+        }
+      }
+    },
     "tag.pet" : {
       "localizations" : {
         "de" : {
@@ -38061,7 +38095,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "pet"
+            "value" : "Pet"
           }
         },
         "es" : {
@@ -38084,6 +38118,40 @@
         }
       }
     },
+    "tag.shopping" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einkäufe"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shopping"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compras"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Achats"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acquisti"
+          }
+        }
+      }
+    },
     "tag.transport" : {
       "localizations" : {
         "de" : {
@@ -38095,7 +38163,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "transport"
+            "value" : "Transport"
           }
         },
         "es" : {
@@ -38129,7 +38197,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "travel"
+            "value" : "Travel"
           }
         },
         "es" : {
@@ -38163,7 +38231,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "work"
+            "value" : "Work"
           }
         },
         "es" : {

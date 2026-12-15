@@ -234,8 +234,10 @@ struct SettingsView: View {
                 Text(category.localizedSubtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            if category != .diagnostics {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
         }
         .contentShape(Rectangle())
     }
