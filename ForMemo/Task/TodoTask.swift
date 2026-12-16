@@ -272,7 +272,7 @@ extension TaskMainTag {
         case .family:    return .pink
         case .work:      return .mint
         case .pet:       return .orange
-        case .person:     return .gray
+        case .person:     return .indigo
         case .shopping:   return .red
         case .travel:    return .cyan
         case .transport: return .teal
@@ -284,8 +284,6 @@ extension TaskMainTag {
         }
     }
 }
-
-
 
 
 // MARK: - TaskPriority Localization & UI
