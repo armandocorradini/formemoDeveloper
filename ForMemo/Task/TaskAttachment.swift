@@ -220,193 +220,49 @@ extension TaskAttachment {
     private static func resolvedExistingURL(
         relativePath: String
     ) -> URL? {
+        let fileManager = FileManager.default
 
-        DebugLog.write(
-            """
-            📎 Resolver start
-            relativePath = \(relativePath)
-            iCloudDir = \(cloudAttachmentsDirectory() != nil)
-            legacyDir = \(legacyAttachmentsDirectory() != nil)
-            """
-        )
-
-        let fm = FileManager.default
-        
-        DebugLog.write("════════════════════════════════════")
-        DebugLog.write("RESOLVER START")
-        DebugLog.write("relativePath = \(relativePath)")
-        DebugLog.write(
-            "attachmentsDirectory = \(attachmentsDirectory == nil ? "Missing" : "Available")"
-        )
-        DebugLog.write(
-            "cloudDirectory = \(cloudAttachmentsDirectory() == nil ? "Unavailable" : "Available")"
-        )
-        DebugLog.write(
-            "legacyDirectory = \(legacyAttachmentsDirectory() == nil ? "Unavailable" : "Available")"
-        )
-        DebugLog.write("════════════════════════════════════")
-        
-
-        // ===== Directory diagnostics =====
-
-        if let directory = attachmentsDirectory {
-
-            let exists = fm.fileExists(atPath: directory.path)
-
-            DebugLog.write(
-                """
-                📁 Attachments directory exists: \(exists)
-                📁 Directory: \(directory.path)
-                """
-            )
-
-            if let files = try? fm.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: nil
-            ) {
-
-                DebugLog.write(
-                    "📁 Files in directory: \(files.count)"
-                )
-
-                for file in files.prefix(30) {
-                    DebugLog.write(
-                        "   • \(file.lastPathComponent)"
-                    )
-                }
-            }
-
-        } else {
-
-            DebugLog.write(
-                "📁 Attachments directory is NIL"
-            )
-        }
-
-        // ===== Candidate diagnostics =====
-
-        if let cloudDir = cloudAttachmentsDirectory() {
-
-            let candidate = cloudDir.appendingPathComponent(relativePath)
-
-            DebugLog.write(
-                """
-                ☁️ Cloud candidate
-                exists = \(fm.fileExists(atPath: candidate.path))
-                """
-            )
-
-        } else {
-
-            DebugLog.write(
-                """
-                ☁️ Cloud candidate
-                directory = unavailable
-                """
-            )
-
-        }
-
-        if let legacyDir = legacyAttachmentsDirectory() {
-
-            let candidate = legacyDir.appendingPathComponent(relativePath)
-
-            DebugLog.write(
-                """
-                📂 Legacy candidate
-                exists = \(fm.fileExists(atPath: candidate.path))
-                """
-            )
-
-        } else {
-
-            DebugLog.write(
-                """
-                📂 Legacy candidate
-                directory = unavailable
-                """
-            )
-
-        }
-
-        // 1️⃣ Local canonical
-        // =====================================================
-
-        if let localDir = attachmentsDirectory {
-            let local = localDir.appendingPathComponent(relativePath)
-
-            if fm.fileExists(atPath: local.path) {
-                DebugLog.write("📱 Local canonical file FOUND")
-                return local
+        // 1. Canonical local storage.
+        if let localDirectory = attachmentsDirectory {
+            let localURL = localDirectory.appendingPathComponent(relativePath)
+            if fileManager.fileExists(atPath: localURL.path) {
+                return localURL
             }
         }
 
+        // 2. Legacy iCloud storage.
+        // The resolver only returns the URL. Downloading remains the
+        // responsibility of loadDataAsync().
+        if let cloudDirectory = cloudAttachmentsDirectory() {
+            let cloudURL = cloudDirectory.appendingPathComponent(relativePath)
+            let exists = fileManager.fileExists(atPath: cloudURL.path)
 
-
-
-        // 1️⃣ Cloud
-        // =====================================================
-
-        if let cloudDir = cloudAttachmentsDirectory() {
-
-            let cloud = cloudDir.appendingPathComponent(relativePath)
-
-            DebugLog.write("Cloud candidate = \(cloud.path)")
-
-            let exists = fm.fileExists(atPath: cloud.path)
-
-            let values = try? cloud.resourceValues(forKeys: [
+            let values = try? cloudURL.resourceValues(forKeys: [
                 .isUbiquitousItemKey,
-                .ubiquitousItemIsDownloadingKey,
                 .ubiquitousItemDownloadingStatusKey,
                 .fileSizeKey
             ])
 
             let status = values?.ubiquitousItemDownloadingStatus
             let isUbiquitous = values?.isUbiquitousItem ?? false
-            let isDownloading = values?.ubiquitousItemIsDownloading ?? false
             let size = values?.fileSize ?? 0
 
-            DebugLog.write(
-                """
-                ☁️ Cloud candidate
-                exists = \(exists)
-                ubiquitous = \(isUbiquitous)
-                downloading = \(isDownloading)
-                status = \(String(describing: status))
-                size = \(size)
-                """
-            )
-
-            // Il record CloudKit può arrivare prima della
-            // materializzazione locale del file.
-            // Il resolver deve solo risolvere l'URL.
-            // La richiesta di download è responsabilità di loadDataAsync().
             if isUbiquitous || exists {
-
-                if !exists ||
-                    status == .notDownloaded {
-                    return cloud
+                if !exists || status == .notDownloaded {
+                    return cloudURL
                 }
 
                 if status == .current || status == .downloaded,
                    size > 0 {
-
-                    DebugLog.write(
-                        "☁️ Cloud asset materialized"
-                    )
-
-                    if let localDir = attachmentsDirectory {
-
-                        let local = localDir.appendingPathComponent(
+                    if let localDirectory = attachmentsDirectory {
+                        let localURL = localDirectory.appendingPathComponent(
                             relativePath
                         )
 
-                        if !fm.fileExists(atPath: local.path) {
-
+                        if !fileManager.fileExists(atPath: localURL.path) {
                             do {
-                                try fm.createDirectory(
-                                    at: localDir,
+                                try fileManager.createDirectory(
+                                    at: localDirectory,
                                     withIntermediateDirectories: true
                                 )
 
@@ -415,15 +271,14 @@ extension TaskAttachment {
                                 var copyError: Error?
 
                                 coordinator.coordinate(
-                                    readingItemAt: cloud,
+                                    readingItemAt: cloudURL,
                                     options: [],
-                                    writingItemAt: local,
+                                    writingItemAt: localURL,
                                     options: .forReplacing,
                                     error: &coordinationError
                                 ) { sourceURL, destinationURL in
-
                                     do {
-                                        try fm.copyItem(
+                                        try fileManager.copyItem(
                                             at: sourceURL,
                                             to: destinationURL
                                         )
@@ -441,97 +296,66 @@ extension TaskAttachment {
                                 }
 
                                 let localSize =
-                                    (try? fm.attributesOfItem(
-                                        atPath: local.path
+                                    (try? fileManager.attributesOfItem(
+                                        atPath: localURL.path
                                     )[.size] as? NSNumber)?.int64Value ?? 0
 
                                 if localSize > 0 {
-                                    DebugLog.write(
-                                        "📱 Cloud asset copied to local canonical"
-                                    )
-
-                                    return local
+                                    return localURL
                                 }
-
                             } catch {
+                                // Keep diagnostics useful without exposing
+                                // attachment names, paths, or error details.
                                 DebugLog.write(
-                                    "📱 Local asset copy failed: \(error.localizedDescription)"
+                                    "Attachment resolver: cloud-to-local copy failed"
                                 )
                             }
                         } else {
-                            DebugLog.write(
-                                "📱 Local canonical already contains asset"
-                            )
-
-                            return local
+                            return localURL
                         }
                     }
 
-                    return cloud
+                    return cloudURL
                 }
 
                 if exists, size > 0 {
-
-                    DebugLog.write(
-                        "☁️ Returning existing cloud URL"
-                    )
-
-                    return cloud
+                    return cloudURL
                 }
             }
         }
 
-        // CloudDocs conflict directories (for example, TaskAttachments 2) can
-        // contain files referenced by already-synced SwiftData records. Resolve
-        // them without copying, moving, or deleting production data.
+        // CloudDocs conflict directories can contain files referenced by
+        // existing SwiftData records. These locations are read-only fallbacks.
         for duplicateDirectory in duplicateCloudAttachmentDirectories() {
             let candidate = duplicateDirectory.appendingPathComponent(relativePath)
-            guard fm.fileExists(atPath: candidate.path) else {
-                continue
+            if fileManager.fileExists(atPath: candidate.path) {
+                return candidate
             }
-
-            // Il resolver non avvia il download.
-            // La richiesta di materializzazione è responsabilità di loadDataAsync().
-            return candidate
         }
-        // =====================================================
-        // 2️⃣ Legacy
-        // =====================================================
 
-
-        if let legacy = legacyAttachmentsDirectory()?
+        // 3. Legacy local storage.
+        if let legacyURL = legacyAttachmentsDirectory()?
             .appendingPathComponent(relativePath),
-           fm.fileExists(atPath: legacy.path) {
-
-            DebugLog.write(
-                "📂 Legacy file FOUND"
-            )
-
-            return legacy
+           fileManager.fileExists(atPath: legacyURL.path) {
+            return legacyURL
         }
 
-        // =====================================================
-        // 3️⃣ Trash
-        // =====================================================
-
+        // 4. Trash recovery fallback.
         var trashDirectories: [URL] = []
 
         if let trashDirectory {
             trashDirectories.append(trashDirectory)
         }
 
-        if let legacyTrash = legacyCloudTrashDirectory() {
-            trashDirectories.append(legacyTrash)
+        if let legacyTrashDirectory = legacyCloudTrashDirectory() {
+            trashDirectories.append(legacyTrashDirectory)
         }
 
-        trashDirectories.append(
-            contentsOf: duplicateCloudTrashDirectories()
-        )
+        trashDirectories.append(contentsOf: duplicateCloudTrashDirectories())
 
-        for trashDirectory in trashDirectories {
-
-            guard let recovered = try? fm.contentsOfDirectory(
-                at: trashDirectory,
+        for directory in trashDirectories {
+            guard let recoveredURL = try? fileManager.contentsOfDirectory(
+                at: directory,
                 includingPropertiesForKeys: nil
             ).first(where: {
                 $0.lastPathComponent.hasSuffix(relativePath)
@@ -539,31 +363,14 @@ extension TaskAttachment {
                 continue
             }
 
-            DebugLog.write(
-                """
-                🗑 Recovered from Trash
-
-                Directory:
-                \(trashDirectory.path)
-
-                File:
-                \(recovered.lastPathComponent)
-                """
-            )
-
-            return recovered
+            return recoveredURL
         }
 
-        DebugLog.write(
-            """
-            📎 Resolver FAILED
-            relativePath = \(relativePath)
-            """
-        )
-
+        // Keep only a generic failure marker; never include attachment names.
+        DebugLog.write("Attachment resolver: file not found")
         return nil
     }
-    
+
     var isActuallyAvailable: Bool {
 
         guard let url = fileURL else {

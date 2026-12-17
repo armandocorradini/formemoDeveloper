@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SwiftData
 import UserNotifications
 import CoreData
@@ -55,6 +56,7 @@ struct ForMemoApp: App {
     
     private static var remoteChangeDebounceTask: Task<Void, Never>?
     private static var remoteAssetCleanupTask: Task<Void, Never>?
+    private static var cloudKitEventObserver: NSObjectProtocol?
 
     
     
@@ -157,6 +159,47 @@ struct ForMemoApp: App {
                 NotificationCenter.default.post(
                     name: .attachmentsShouldRefresh,
                     object: nil
+                )
+            }
+        }
+
+        // Observe CloudKit mirroring events without recording user data.
+        if Self.cloudKitEventObserver == nil {
+            Self.cloudKitEventObserver = NotificationCenter.default.addObserver(
+                forName: NSPersistentCloudKitContainer.eventChangedNotification,
+                object: nil,
+                queue: .main
+            ) { notification in
+                guard DebugLog.isEnabled,
+                      let event = notification.userInfo?[
+                        NSPersistentCloudKitContainer.eventNotificationUserInfoKey
+                      ] as? NSPersistentCloudKitContainer.Event else {
+                    return
+                }
+
+                let eventName: String
+                switch event.type {
+                case .setup:
+                    eventName = "setup"
+                case .import:
+                    eventName = "import"
+                case .export:
+                    eventName = "export"
+                @unknown default:
+                    eventName = "unknown"
+                }
+
+                let outcome = event.error == nil ? "completed" : "failed"
+                let duration = event.endDate.map {
+                    String(format: "%.2f", $0.timeIntervalSince(event.startDate))
+                } ?? "ongoing"
+
+                // Record only event type, outcome, duration and numeric error code.
+                // Never include error descriptions, paths, account data or record IDs.
+                let errorCode = event.error.map { ($0 as NSError).code }
+                let errorSuffix = errorCode.map { " errorCode=\($0)" } ?? ""
+                DebugLog.writeCloudKitEvent(
+                    "type=\(eventName) outcome=\(outcome) duration=\(duration)s\(errorSuffix)"
                 )
             }
         }
@@ -276,6 +319,16 @@ struct ForMemoApp: App {
         }
         .onChange(of: scenePhase) {
             guard let container else { return }
+            if DebugLog.isEnabled {
+                let phase: String
+                switch scenePhase {
+                case .active: phase = "active"
+                case .inactive: phase = "inactive"
+                case .background: phase = "background"
+                @unknown default: phase = "unknown"
+                }
+                DebugLog.write("APP LIFECYCLE: phase=\(phase)")
+            }
             switch scenePhase {
                 
             case .active:
@@ -374,15 +427,54 @@ struct ForMemoApp: App {
                     )
                 }
             case .inactive:
-                
-                try? container.mainContext.save()
+                let context = container.mainContext
+                if context.hasChanges {
+                    do {
+                        try context.save()
+                        if DebugLog.isEnabled {
+                            DebugLog.write("APP LIFECYCLE: inactive context save completed")
+                        }
+                    } catch {
+                        if DebugLog.isEnabled {
+                            DebugLog.write("APP LIFECYCLE: inactive context save failed")
+                        }
+                    }
+                }
                 
             case .background:
 //                VaultLock.shared.lock()
-                try? container.mainContext.save()
+                let backgroundTask = UIApplication.shared.beginBackgroundTask(
+                    withName: "ForMemoBackgroundSave"
+                ) {
+                    if DebugLog.isEnabled {
+                        DebugLog.write("APP LIFECYCLE: background execution time expired")
+                    }
+                }
+                defer {
+                    if backgroundTask != .invalid {
+                        UIApplication.shared.endBackgroundTask(backgroundTask)
+                    }
+                }
+
+                let context = container.mainContext
+                if context.hasChanges {
+                    do {
+                        try context.save()
+                        if DebugLog.isEnabled {
+                            DebugLog.write("APP LIFECYCLE: background context save completed")
+                        }
+                    } catch {
+                        if DebugLog.isEnabled {
+                            DebugLog.write("APP LIFECYCLE: background context save failed")
+                        }
+                    }
+                } else if DebugLog.isEnabled {
+                    DebugLog.write("APP LIFECYCLE: background context save skipped (no changes)")
+                }
                 
-                // Write immediately before suspension/background execution.
-                TaskWidgetSnapshotStore.refresh(from: container.mainContext)
+                // Preserve the existing widget snapshot refresh behavior.
+                TaskWidgetSnapshotStore.refresh(from: context)
+                DebugLog.flush()
                 
             @unknown default:
                 break

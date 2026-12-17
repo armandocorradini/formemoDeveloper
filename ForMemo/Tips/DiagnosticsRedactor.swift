@@ -14,6 +14,7 @@ enum DiagnosticsRedactor {
         var result = text
 
         result = redactContainerIdentifiers(in: result)
+        result = redactAppleContainerPaths(in: result)
         if result.contains("/Users/") ||
            result.contains("/Library/") {
 
@@ -23,23 +24,55 @@ enum DiagnosticsRedactor {
 
         result = redactKnownLocations(in: result)
         result = redactBundleIdentifiers(in: result)
+        result = redactSensitiveDiagnosticFields(in: result)
+        result = redactUUIDs(in: result)
+        result = removeEncodedFilenameRecords(in: result)
+
         if result.contains(".") {
-
             result = redactKnownFileNames(in: result)
-
         }
-        if result.contains("Task") ||
-           result.contains("task") ||
-           result.contains("title") {
 
+        if result.localizedCaseInsensitiveContains("task") ||
+           result.localizedCaseInsensitiveContains("title") {
             result = redactTaskFields(in: result)
-
         }
-        
-                
+
         return result
     }
     
+    private static func redactSensitiveDiagnosticFields(
+        in text: String
+    ) -> String {
+        let fields = #"(?im)(\b(?:relativePath|filePath|fileURL|originalName|filename|fileName|attachmentID|taskID|attachment|task|reason|details|last\s*event|session(?:ID)?)\s*[:=]\s*)[^\r\n]*"#
+        guard let regex = try? NSRegularExpression(pattern: fields) else {
+            return text
+        }
+        return regex.stringByReplacingMatches(
+            in: text,
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: "$1[redacted]"
+        )
+    }
+
+    private static func redactUUIDs(in text: String) -> String {
+        let pattern = #"\b[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return text
+        }
+        return regex.stringByReplacingMatches(
+            in: text,
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: "[ID]"
+        )
+    }
+
+    private static func removeEncodedFilenameRecords(in text: String) -> String {
+        text
+            .components(separatedBy: .newlines)
+            .filter { !$0.contains("ORPHAN_FILENAME_BASE64=") }
+            .joined(separator: "\n")
+    }
+
     private static func redactKnownLocations(
         in text: String
     ) -> String {
@@ -72,7 +105,7 @@ enum DiagnosticsRedactor {
     }
     
     private static let knownFileNameRegex = try? NSRegularExpression(
-        pattern: #"[^\s/]+\.(jpg|jpeg|png|heic|gif|pdf|doc|docx|xls|xlsx|zip|txt|m4a|mp3|mov|mp4)"#,
+        pattern: #"[^\s/]+\.(jpg|jpeg|png|heic|heif|gif|webp|tif|tiff|pdf|doc|docx|pages|xls|xlsx|numbers|csv|zip|txt|rtf|md|json|xml|plist|sqlite|db|m4a|mp3|aac|wav|caf|mov|mp4|m4v)\b"#,
         options: [.caseInsensitive]
     )
     
@@ -112,47 +145,17 @@ enum DiagnosticsRedactor {
     private static func redactTaskFields(
         in text: String
     ) -> String {
-
-        var result = text
-
-        let fields = [
-            "Task:",
-            "Task :",
-            "Task Title:",
-            "Task Title :",
-            "task=",
-            "task =",
-            "title=",
-            "title ="
-        ]
-
-        for field in fields {
-
-            guard let range = result.range(of: field) else {
-                continue
-            }
-
-            let suffix = result[range.upperBound...]
-
-            guard let end = suffix.firstIndex(of: "\n") else {
-                result.replaceSubrange(
-                    range.upperBound...,
-                    with: " [redacted]"
-                )
-                continue
-            }
-
-            result.replaceSubrange(
-                range.upperBound..<end,
-                with: " [redacted]"
-            )
-
+        let pattern = #"(?im)(\b(?:Task(?:\s+Title)?|task|title)\s*[:=]\s*)[^\r\n]*"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return text
         }
-
-        return result
-
+        return regex.stringByReplacingMatches(
+            in: text,
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: "$1[redacted]"
+        )
     }
-    
+
     
     
     
@@ -189,6 +192,37 @@ private extension DiagnosticsRedactor {
                 with: "***.***."
             )
 
+    }
+
+    static func redactAppleContainerPaths(
+        in text: String
+    ) -> String {
+        var result = text
+
+        let replacements: [(String, String)] = [
+            (
+                #"/(?:private/)?var/mobile/Containers/Data/Application/[A-Fa-f0-9-]{36}(?:/[^\r\n]*)?"#,
+                "/[App Sandbox]"
+            ),
+            (
+                #"/(?:private/)?var/mobile/Containers/Shared/AppGroup/[A-Fa-f0-9-]{36}(?:/[^\r\n]*)?"#,
+                "/[App Group]"
+            )
+        ]
+
+        for (pattern, replacement) in replacements {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else {
+                continue
+            }
+
+            result = regex.stringByReplacingMatches(
+                in: result,
+                range: NSRange(result.startIndex..., in: result),
+                withTemplate: replacement
+            )
+        }
+
+        return result
     }
 
     static func redactUserPaths(

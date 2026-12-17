@@ -440,9 +440,46 @@ enum DebugLog {
             .urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ForMemoDiagnostics.log")
     }
-    
 
-    
+    static func sanitizedReportContent() -> String {
+        logQueue.sync {
+            guard let data = try? Data(contentsOf: logURL) else {
+                return ""
+            }
+
+            let original = String(decoding: data, as: UTF8.self)
+            let sanitized = DiagnosticsRedactor.redact(original)
+
+            // Migrate legacy entries so sensitive diagnostic data is not retained
+            // in the source log after it has been reviewed.
+            if sanitized != original {
+                try? sanitized.write(
+                    to: logURL,
+                    atomically: true,
+                    encoding: .utf8
+                )
+            }
+
+            return sanitized
+        }
+    }
+
+    static func makeSanitizedExportURL(content: String) -> URL? {
+        guard !content.isEmpty else {
+            return nil
+        }
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ForMemoDiagnostics-\(UUID().uuidString).log")
+
+        do {
+            try content.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     static func write(_ message: String) {
         
         let timestamp = timestampFormatter.string(from: Date())
@@ -689,18 +726,9 @@ enum DebugLog {
         taskID: String? = nil,
         reason: String? = nil
     ) {
-        var message = "📎 [LIFECYCLE] [S:\(sessionID)] \(action)"
-        message += " attachment=\(attachmentID)"
-
-        if let taskID {
-            message += " task=\(taskID)"
-        }
-
-        if let reason {
-            message += " reason=\(reason)"
-        }
-
-        write(message)
+        // Keep lifecycle diagnostics useful without recording stable object IDs
+        // or free-form reason strings that may contain personal information.
+        write("📎 [LIFECYCLE] \(action)")
     }
     
     private static func writeStoreMigrationDiagnostics() {
@@ -998,22 +1026,7 @@ enum DebugLog {
         forensic("Attachment records (active tasks): \(result.attachments.count)")
 
         if DiagnosticsOptions.attachmentIntegrity {
-
-            for attachment in result.attachments {
-
-                let taskID = attachment.task?.id.uuidString ?? "<no task>"
-
-                forensic("""
-                ═══════════════════════════════
-                ATTACHMENT RECORD
-                id           = \(attachment.id)
-                createdAt    = \(attachment.createdAt)
-                originalName = [File]
-                relativePath = \(attachment.relativePath)
-                taskID       = \(taskID)
-                ═══════════════════════════════
-                """)
-            }
+            forensic("Per-record attachment metadata omitted for privacy")
         }
 
         for attachment in result.attachments {
@@ -1025,7 +1038,7 @@ enum DebugLog {
             }
 
             guard let fileURL = attachment.fileURL else {
-                forensic("❌ fileURL=nil relativePath=\(attachment.relativePath)")
+                forensic("❌ Attachment file URL is unavailable")
                 
                 result.missingCount += 1
                 result.nilURLCount += 1
@@ -1340,16 +1353,6 @@ enum DebugLog {
         write("Filesystem files: \(filesystemFiles.count)")
         write("Missing files: \(missingFiles.count)")
         write("Orphan files: \(orphanFiles.count)")
-
-        // Keep the normal privacy redactor enabled. Encode only orphan filenames
-        // so the exact names can be compared during a local diagnostic review
-        // without the redactor replacing their extensions with "[File]".
-        for orphanName in orphanFiles.sorted() {
-            let encodedName = Data(orphanName.utf8).base64EncodedString()
-            let fileURL = attachmentsDirectory.appendingPathComponent(orphanName)
-            let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            write("ORPHAN_FILENAME_BASE64=\(encodedName) SIZE_BYTES=\(size)")
-        }
 
         if !missingFiles.isEmpty {
 
@@ -1750,15 +1753,15 @@ enum CrashDetector {
 
     static func setLastEvent(_ event: String) {
         UserDefaults.standard.set(
-            event,
+            DiagnosticsRedactor.redact(event),
             forKey: lastEventKey
         )
     }
 
     static func lastEvent() -> String {
-        UserDefaults.standard.string(
-            forKey: lastEventKey
-        ) ?? "Unknown"
+        DiagnosticsRedactor.redact(
+            UserDefaults.standard.string(forKey: lastEventKey) ?? "Unknown"
+        )
     }
 
     static func markLaunchStarted() {
@@ -1800,6 +1803,7 @@ struct ExportDiagnosticsView: View {
     
     @State private var logExists = false
     @State private var logContent = ""
+    @State private var exportURL: URL?
     @State private var refreshID = UUID()
     @State private var versionTapCount = 0
     
@@ -1816,62 +1820,15 @@ struct ExportDiagnosticsView: View {
             atPath: DebugLog.logURL.path
         )
         if logExists {
-            do {
-
-                let data = try Data(contentsOf: DebugLog.logURL)
-
-                let content = String(
-                    decoding: data,
-                    as: UTF8.self
-                )
-
-                let maxLength = 50000
-
-                if content.count > maxLength {
-                    logContent = String(content.suffix(maxLength))
-                } else {
-                    logContent = content
-                }
-
-            } catch {
-
-                DebugLog.write(
-                    "⚠️ Diagnostics read failed: \(error.localizedDescription)"
-                )
-
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-
-                    if let data = try? Data(contentsOf: DebugLog.logURL) {
-
-                        let retryContent = String(
-                            decoding: data,
-                            as: UTF8.self
-                        )
-
-                        let maxLength = 50000
-
-                        if retryContent.count > maxLength {
-                            logContent = String(retryContent.suffix(maxLength))
-                        } else {
-                            logContent = retryContent
-                        }
-
-                    } else {
-
-                        logContent = [
-                            "Unable to load log",
-                            error.localizedDescription,
-                            "Diagnostics log"
-                        ].joined(separator: "\n\n")
-                    }
-
-                    refreshID = UUID()
-                }
-
-                return
-            }
+            let content = DebugLog.sanitizedReportContent()
+            let maxLength = 50000
+            logContent = content.count > maxLength
+                ? String(content.suffix(maxLength))
+                : content
+            exportURL = DebugLog.makeSanitizedExportURL(content: content)
         } else {
             logContent = ""
+            exportURL = nil
         }
         refreshID = UUID()
     }
@@ -1907,22 +1864,27 @@ struct ExportDiagnosticsView: View {
                         .foregroundStyle(.blue)
                 }
                 
-                Text("The diagnostics report only contains technical app events, configuration information and aggregate item counts. Task titles, notes, attachments, document details, card information and personal contents are never included.")
+                Text("The diagnostics report is filtered before display and export. File names, file paths, task and attachment identifiers, and known personal fields are removed; technical events and aggregate counts may remain.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 
-                // Exports ForMemoDiagnostics.log
-                ShareLink(
-                    item: DebugLog.logURL,
-                    preview: SharePreview(
-                        "ForMemo Diagnostics",
-                        image: Image(systemName: "waveform.path.ecg.magnifyingglass")
-                    )
-                ) {
-                    Label(
-                        "Export Diagnostics Log",
-                        systemImage: "square.and.arrow.up"
-                    )
+                // Share only the privacy-filtered temporary report, never the source log.
+                if let exportURL {
+                    ShareLink(
+                        item: exportURL,
+                        preview: SharePreview(
+                            "ForMemo Diagnostics",
+                            image: Image(systemName: "waveform.path.ecg.magnifyingglass")
+                        )
+                    ) {
+                        Label(
+                            "Export Diagnostics Log",
+                            systemImage: "square.and.arrow.up"
+                        )
+                    }
+                } else {
+                    Label("Diagnostics Export Unavailable", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
                 }
                 
                 if logExists {
@@ -1933,7 +1895,7 @@ struct ExportDiagnosticsView: View {
                         )
                         .font(.headline)
 
-                        Text("You can preview the exact diagnostics information before exporting it.")
+                        Text("The preview shows the latest 50,000 characters of the filtered report. The exported report contains the full filtered log.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
 
@@ -2097,6 +2059,7 @@ struct ExportDiagnosticsView: View {
                         DebugLog.clear()
                         logExists = false
                         logContent = ""
+                        exportURL = nil
                         refreshID = UUID()
                     } label: {
                         Label(

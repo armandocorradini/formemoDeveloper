@@ -14595,6 +14595,9 @@
         }
       }
     },
+    "Diagnostics Export Unavailable" : {
+
+    },
     "Diagnostics Preview" : {
       "localizations" : {
         "de" : {
@@ -39405,7 +39408,11 @@
         }
       }
     },
+    "The diagnostics report is filtered before display and export. File names, file paths, task and attachment identifiers, and known personal fields are removed; technical events and aggregate counts may remain." : {
+
+    },
     "The diagnostics report only contains technical app events, configuration information and aggregate item counts. Task titles, notes, attachments, document details, card information and personal contents are never included." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -39752,6 +39759,9 @@
           }
         }
       }
+    },
+    "The preview shows the latest 50,000 characters of the filtered report. The exported report contains the full filtered log." : {
+
     },
     "The recurrence rule and interval will be preserved. Past tasks and their completion status will remain unchanged." : {
       "localizations" : {
@@ -47396,6 +47406,7 @@
       }
     },
     "You can preview the exact diagnostics information before exporting it." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
