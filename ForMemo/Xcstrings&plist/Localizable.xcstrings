@@ -32090,6 +32090,34 @@
         }
       }
     },
+    "Restore Completed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiederherstellung abgeschlossen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restauración completada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restauration terminée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripristino completato"
+          }
+        }
+      }
+    },
     "Restore data from a previously exported backup." : {
       "localizations" : {
         "de" : {
@@ -39093,6 +39121,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "L’app ti avvisa quando arrivi in un luogo. Si concentra sulle attività più rilevanti in base alla distanza e al momento."
+          }
+        }
+      }
+    },
+    "The backup was restored successfully." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Backup wurde erfolgreich wiederhergestellt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La copia de seguridad se ha restaurado correctamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sauvegarde a été restaurée avec succès."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il backup è stato ripristinato correttamente."
           }
         }
       }

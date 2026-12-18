@@ -29,6 +29,7 @@ struct BackupRestoreView: View {
     @State private var backupFilename = ""
     @State private var showImporter = false
     @State private var restoreError: String?
+    @State private var showRestoreSuccess = false
     @State private var backupError: String?
     @State private var restoreArchive: BackupArchive?
     @State private var restoreActiveTasks = false
@@ -575,6 +576,7 @@ struct BackupRestoreView: View {
                                                 backupPassword: "",
                                                 restoreSettings: selectedSettings
                                             )
+                                        showRestoreSuccess = true
                                         } catch {
                                             if case VaultBackupCryptoError.invalidPassword = error {
                                                 showVaultPasswordError = true
@@ -633,6 +635,16 @@ struct BackupRestoreView: View {
         } message: {
             Text(restoreError ?? "")
         }
+        .alert(
+            "Restore Completed",
+            isPresented: $showRestoreSuccess
+        ) {
+            Button("OK", role: .cancel) {
+                showRestoreSuccess = false
+            }
+        } message: {
+            Text("The backup was restored successfully.")
+        }
         .alert("Backup Password", isPresented: $showBackupPasswordPrompt) {
             SecureField("Password", text: $backupPassword)
             Button("Cancel", role: .cancel) {
@@ -688,6 +700,7 @@ struct BackupRestoreView: View {
                             backupPassword: backupPassword,
                             restoreSettings: selectedSettings
                         )
+                            showRestoreSuccess = true
                         
                     } catch {
                         if case VaultBackupCryptoError.invalidPassword = error {
@@ -846,6 +859,7 @@ struct BackupRestoreView: View {
                     backupPassword: "",
                     restoreSettings: selectedSettings
                 )
+                    showRestoreSuccess = true
             } catch {
                 restoreError = error.localizedDescription
             }

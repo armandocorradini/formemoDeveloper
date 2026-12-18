@@ -2254,6 +2254,12 @@ struct TaskListView: View {
                       }
                       
                   
+
+                  }
+              }
+          }
+
+          ToolbarItem(placement: .topBarLeading) {
                   Menu {
                       
                       Section("Appearance") {
@@ -2293,8 +2299,6 @@ struct TaskListView: View {
                           .foregroundStyle(.primary.opacity(0.7))
                       
                   }
-                  }
-              }
           }
 
         }
