@@ -17,7 +17,7 @@ extension ModelContext {
 
         do {
             DebugLog.writeCloudKitEvent(
-                "Context save requested [\\(operation)]"
+                "Context save requested [\(operation)]"
             )
 
             if let saveOperation {
@@ -30,11 +30,11 @@ extension ModelContext {
         } catch {
 
             DebugLog.writeCloudKitEvent(
-                "Context save failed [\\(operation)]"
+                "Context save failed [\(operation)]"
             )
 
             AppLogger.persistence.fault(
-                "Context save failed [\\(operation)]: \\(error.localizedDescription)"
+                "Context save failed [\(operation)]: \(error.localizedDescription)"
             )
 
             self.rollback()

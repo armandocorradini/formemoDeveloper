@@ -497,7 +497,7 @@ struct DebugDiagnosticsView: View {
                 return "\(candidate.relativePath) | \(candidate.fileSize) byte | \(modified) | \(candidate.directoryURL.lastPathComponent)"
             }.joined(separator: "\\n")
 
-            return "Trovati \(candidates.count) file candidati orfani. Elenco informativo: nessun file è stato cancellato o spostato. Prima di qualsiasi eliminazione, verificare la sincronizzazione iCloud e l'assenza di riferimenti su tutti i dispositivi.\\n\\n\(details)"
+            return "Trovati \(candidates.count) file candidati orfani. Elenco informativo: nessun file è stato cancellato o spostato. Prima di qualsiasi eliminazione, verificare la sincronizzazione iCloud e l'assenza di riferimenti su tutti i dispositivi.\n\n\(details)"
         }
 
     }

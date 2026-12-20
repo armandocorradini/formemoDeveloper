@@ -567,7 +567,7 @@ struct NewTaskSheetView: View {
                             .padding(.vertical, 8)
 
                             if showingGlobalNotificationExplanation {
-                                Text("A global notification is sent \(settings.notificationLeadTimeDays) days before the deadline. You can change this setting in Settings > General.")
+                                Text("A global notification is sent \(settings.notificationLeadTimeDays) days before the deadline. You can change this setting in Settings > Notifications and Alarms > Global Notifications and Badges.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .transition(.opacity)

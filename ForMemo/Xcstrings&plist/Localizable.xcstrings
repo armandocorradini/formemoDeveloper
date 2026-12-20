@@ -3131,7 +3131,7 @@
         }
       }
     },
-    "A global notification is sent %lld days before the deadline. You can change this setting in Settings > General." : {
+    "A global notification is sent %lld days before the deadline. You can change this setting in Settings > Notifications and Alarms > Global Notifications and Badges." : {
       "localizations" : {
         "de" : {
           "variations" : {
@@ -3139,13 +3139,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Eine globale Mitteilung wird %lld Tag vor dem Fälligkeitsdatum gesendet. Du kannst diese Einstellung unter Einstellungen > Allgemein ändern."
+                  "value" : "Eine globale Mitteilung wird %lld Tag vor dem Fälligkeitstermin gesendet. Du kannst diese Einstellung unter Einstellungen > Mitteilungen und Alarme > Globale Mitteilungen und Kennzeichen ändern."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Eine globale Mitteilung wird %lld Tage vor dem Fälligkeitsdatum gesendet. Du kannst diese Einstellung unter Einstellungen > Allgemein ändern."
+                  "value" : "Eine globale Mitteilung wird %lld Tage vor dem Fälligkeitstermin gesendet. Du kannst diese Einstellung unter Einstellungen > Mitteilungen und Alarme > Globale Mitteilungen und Kennzeichen ändern."
                 }
               }
             }
@@ -3157,13 +3157,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Se envía una notificación global %lld día antes de la fecha de vencimiento. Puedes cambiar este ajuste en Ajustes > General."
+                  "value" : "Se envía una notificación global %lld día antes de la fecha límite. Puedes cambiar este ajuste en Ajustes > Notificaciones y alarmas > Notificaciones globales e insignias."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Se envía una notificación global %lld días antes de la fecha de vencimiento. Puedes cambiar este ajuste en Ajustes > General."
+                  "value" : "Se envía una notificación global %lld días antes de la fecha límite. Puedes cambiar este ajuste en Ajustes > Notificaciones y alarmas > Notificaciones globales e insignias."
                 }
               }
             }
@@ -3175,13 +3175,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Une notification globale est envoyée %lld jour avant la date d’échéance. Vous pouvez modifier ce réglage dans Réglages > Général."
+                  "value" : "Une notification globale est envoyée %lld jour avant la date limite. Vous pouvez modifier ce réglage dans Réglages > Notifications et alarmes > Notifications globales et badges."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Une notification globale est envoyée %lld jours avant la date d’échéance. Vous pouvez modifier ce réglage dans Réglages > Général."
+                  "value" : "Une notification globale est envoyée %lld jours avant la date limite. Vous pouvez modifier ce réglage dans Réglages > Notifications et alarmes > Notifications globales et badges."
                 }
               }
             }
@@ -3193,13 +3193,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Una notifica globale viene inviata %lld giorno prima della scadenza. Puoi modificare questa impostazione in Impostazioni > Generali."
+                  "value" : "Una notifica globale viene inviata %lld giorno prima della scadenza. Puoi modificare questa impostazione in Impostazioni > Notifiche e sveglie > Notifiche globali e badge."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Una notifica globale viene inviata %lld giorni prima della scadenza. Puoi modificare questa impostazione in Impostazioni > Generali."
+                  "value" : "Una notifica globale viene inviata %lld giorni prima della scadenza. Puoi modificare questa impostazione in Impostazioni > Notifiche e sveglie > Notifiche globali e badge."
                 }
               }
             }

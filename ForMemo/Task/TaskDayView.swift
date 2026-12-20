@@ -1059,7 +1059,7 @@ struct TaskDayView: View {   //AGENDA
             return try RecurrenceEngine.hasFutureOccurrence(for: task, in: modelContext)
         } catch {
             AppLogger.persistence.error(
-                "TaskDay future occurrence check failed: \\(error.localizedDescription)"
+                "TaskDay future occurrence check failed: \(error.localizedDescription)"
             )
             return false
         }

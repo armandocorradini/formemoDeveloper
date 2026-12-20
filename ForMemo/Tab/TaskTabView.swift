@@ -346,7 +346,7 @@ struct TaskTabView: View {
             return try modelContext.fetchCount(descriptor) > 0
         } catch {
             AppLogger.persistence.error(
-                "Automatic startup task check failed: \\(error.localizedDescription)"
+                "Automatic startup task check failed: \(error.localizedDescription)"
             )
             return false
         }

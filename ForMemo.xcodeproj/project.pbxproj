@@ -286,6 +286,13 @@
 			remoteGlobalIDString = 1CFE8F0A3085631B00915A76;
 			remoteInfo = ForMemoWidgetExtension;
 		};
+		A10000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1C1C22F82F7E983A00A77282 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1C1C22FF2F7E983A00A77282;
+			remoteInfo = ForMemo;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -536,6 +543,7 @@
 		1CFE8F0E3085631B00915A76 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		1CFE8F1F3085645A00915A76 /* ForMemoWidgetExtensionRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ForMemoWidgetExtensionRelease.entitlements; sourceTree = "<group>"; };
 		1CFE8F3D308634DD00915A76 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		A10000000000000000000008 /* ForMemoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForMemoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -604,6 +612,11 @@
 			path = ForMemoWidget;
 			sourceTree = "<group>";
 		};
+		A10000000000000000000007 /* ForMemoUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ForMemoUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -631,6 +644,7 @@
 				1CFE8F0D3085631B00915A76 /* WidgetKit.framework in Frameworks */,
 			);
 		};
+		A10000000000000000000004 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -641,6 +655,7 @@
 				1C8225F73040960600B77EC7 /* ForMemoShareExtension */,
 				1CFE8F3730860CDF00915A76 /* ForMemoWidget */,
 				1CF9847D3000EBA300E1D1A9 /* ForMemoCredentialProvider */,
+				A10000000000000000000007 /* ForMemoUITests */,
 				1C97EB0E3093EB1F00349CCE /* Sound */,
 				1CFE8F1F3085645A00915A76 /* ForMemoWidgetExtensionRelease.entitlements */,
 				1CF9847A3000EBA300E1D1A9 /* Frameworks */,
@@ -655,6 +670,7 @@
 				1CF984793000EBA300E1D1A9 /* ForMemoCredentialProvider.appex */,
 				1C8225F63040960600B77EC7 /* ForMemoShareExtension.appex */,
 				1CFE8F0B3085631B00915A76 /* ForMemoWidgetExtension.appex */,
+				A10000000000000000000008 /* ForMemoUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -1070,6 +1086,7 @@
 				1CF984863000EBA300E1D1A9 /* PBXTargetDependency */,
 				1C8225FF3040960600B77EC7 /* PBXTargetDependency */,
 				1CFE8F193085631D00915A76 /* PBXTargetDependency */,
+				A10000000000000000000002 /* PBXTargetDependency */,
 			);
 			name = ForMemo;
 			packageProductDependencies = (
@@ -1131,6 +1148,26 @@
 			productReference = 1CFE8F0B3085631B00915A76 /* ForMemoWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A10000000000000000000006 /* ForMemoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1000000000000000000000B /* Build configuration list for PBXNativeTarget "ForMemoUITests" */;
+			buildPhases = (
+				A10000000000000000000003 /* Sources */,
+				A10000000000000000000004 /* Frameworks */,
+				A10000000000000000000005 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				A10000000000000000000002 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000007 /* ForMemoUITests */,
+			);
+			name = ForMemoUITests;
+			productName = ForMemoUITests;
+			productReference = A10000000000000000000008 /* ForMemoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -1158,6 +1195,10 @@
 					1CFE8F0A3085631B00915A76 = {
 						CreatedOnToolsVersion = 27.1;
 					};
+					A10000000000000000000006 = {
+						CreatedOnToolsVersion = 26.6;
+						TestTargetID = 1C1C22FF2F7E983A00A77282;
+					};
 				};
 			};
 			buildConfigurationList = 1C1C22FB2F7E983A00A77282 /* Build configuration list for PBXProject "ForMemo" */;
@@ -1181,6 +1222,7 @@
 				1CF984783000EBA300E1D1A9 /* ForMemoCredentialProvider */,
 				1C8225F53040960600B77EC7 /* ForMemoShareExtension */,
 				1CFE8F0A3085631B00915A76 /* ForMemoWidgetExtension */,
+				A10000000000000000000006 /* ForMemoUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -1256,6 +1298,7 @@
 				1CFE8F3F3086352900915A76 /* Localizable.xcstrings in Resources */,
 			);
 		};
+		A10000000000000000000005 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -1477,6 +1520,7 @@
 				1CA7F729309C957F008375D8 /* TaskWidgetSnapshot.swift in Sources */,
 			);
 		};
+		A10000000000000000000003 /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1494,6 +1538,11 @@
 			isa = PBXTargetDependency;
 			target = 1CFE8F0A3085631B00915A76 /* ForMemoWidgetExtension */;
 			targetProxy = 1CFE8F183085631D00915A76 /* PBXContainerItemProxy */;
+		};
+		A10000000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1C1C22FF2F7E983A00A77282 /* ForMemo */;
+			targetProxy = A10000000000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1942,6 +1991,34 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000009 /* Debug configuration for PBXNativeTarget "ForMemoUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26;
+				PRODUCT_BUNDLE_IDENTIFIER = corradini.armando.NewTask.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ForMemo;
+			};
+			name = Debug;
+		};
+		A1000000000000000000000A /* Release configuration for PBXNativeTarget "ForMemoUITests" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26;
+				PRODUCT_BUNDLE_IDENTIFIER = corradini.armando.NewTask.UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ForMemo;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1982,6 +2059,14 @@
 			buildConfigurations = (
 				1CFE8F1D3085631D00915A76 /* Debug configuration for PBXNativeTarget "ForMemoWidgetExtension" */,
 				1CFE8F1E3085631D00915A76 /* Release configuration for PBXNativeTarget "ForMemoWidgetExtension" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		A1000000000000000000000B /* Build configuration list for PBXNativeTarget "ForMemoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000009 /* Debug configuration for PBXNativeTarget "ForMemoUITests" */,
+				A1000000000000000000000A /* Release configuration for PBXNativeTarget "ForMemoUITests" */,
 			);
 			defaultConfigurationName = Release;
 		};

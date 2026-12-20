@@ -359,7 +359,7 @@ struct Dashboard: View {
             try modelContext.save()
         } catch {
             AppLogger.persistence.error(
-                "Dashboard recent item hide failed: \\(error.localizedDescription)"
+                "Dashboard recent item hide failed: \(error.localizedDescription)"
             )
             refreshContinueItems()
         }
