@@ -3521,6 +3521,8 @@ struct DebugDiagnosticsView: View {
     private func testDiagnosticsRedaction() throws -> String {
         let source = """
         Task: Private Appointment
+        APP TASK: source=remoteChangeDebounce outcome=scheduled
+        APP TASK: source=remoteChangeDebounce outcome=started hasChanges=false
         Path: /Users/alice/Library/Mobile Documents/iCloud~corradini~armando~ForMemo/TaskAttachments_Trash/private-scan.pdf
         App sandbox: /var/mobile/Containers/Data/Application/B9469423-A865-4DCA-B39D-8C0B09AB7E20/Documents/[Cloud Attachments]
         App Group: /private/var/mobile/Containers/Shared/AppGroup/FA13A298-2C29-444F-9C71-C8BB19226165/local.store
@@ -3536,11 +3538,13 @@ struct DebugDiagnosticsView: View {
               !redacted.contains("/var/mobile/Containers/"),
               redacted.contains("[Cloud Trash]"),
               redacted.contains("[App Sandbox]"),
-              redacted.contains("[App Group]") else {
-            throw DiagnosticFailure.assertion("La redazione non ha rimosso tutti i dati sensibili o i percorsi dei container.")
+              redacted.contains("[App Group]"),
+              redacted.contains("APP TASK: source=remoteChangeDebounce outcome=scheduled"),
+              redacted.contains("APP TASK: source=remoteChangeDebounce outcome=started hasChanges=false") else {
+            throw DiagnosticFailure.assertion("La redazione non ha rimosso tutti i dati sensibili, ha oscurato campi diagnostici tecnici o non ha protetto i percorsi dei container.")
         }
 
-        return "Redazione verificata su titoli, nomi utente, identificativi iCloud, nomi file, percorsi sandbox e App Group."
+        return "Redazione verificata su dati sensibili e percorsi; i campi tecnici APP TASK source/outcome/hasChanges restano leggibili."
     }
 
     private func testSiriParsingAndTagInference() throws -> String {

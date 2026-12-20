@@ -57,6 +57,7 @@ struct ForMemoApp: App {
     private static var remoteChangeDebounceTask: Task<Void, Never>?
     private static var remoteAssetCleanupTask: Task<Void, Never>?
     private static var cloudKitEventObserver: NSObjectProtocol?
+    private static var remoteChangeSequence: UInt64 = 0
 
     
     
@@ -191,24 +192,34 @@ struct ForMemoApp: App {
 
                 let duration: String
                 let outcome: String
+                let endTimestamp: String
                 if let endDate = event.endDate {
                     duration = String(
                         format: "%.2f",
                         endDate.timeIntervalSince(event.startDate)
                     )
+                    endTimestamp = String(
+                        format: "%.3f",
+                        endDate.timeIntervalSince1970
+                    )
                     outcome = event.succeeded ? "completed" : "failed"
                 } else {
                     duration = "ongoing"
+                    endTimestamp = "none"
                     outcome = "ongoing"
                 }
 
-                // Record only event type, outcome, duration and numeric error code.
-                // Never include error descriptions, paths, account data or record IDs.
+                // Event UUID correlates the ongoing and terminal notifications.
+                // Keep the diagnostic free of record IDs, account data and error text.
                 let errorCode = event.error.map { ($0 as NSError).code }
                 let errorSuffix = errorCode.map { " errorCode=\($0)" } ?? ""
                 DebugLog.writeCloudKitEvent(
-                    "type=\(eventName) outcome=\(outcome) duration=\(duration)s\(errorSuffix)"
+                    "id=\(event.identifier.uuidString) type=\(eventName) " +
+                    "outcome=\(outcome) succeeded=\(event.succeeded) " +
+                    "start=\(String(format: "%.3f", event.startDate.timeIntervalSince1970)) " +
+                    "end=\(endTimestamp) duration=\(duration)s\(errorSuffix)"
                 )
+                DebugLog.flush()
             }
         }
 
@@ -360,6 +371,7 @@ struct ForMemoApp: App {
                 @unknown default: phase = "unknown"
                 }
                 DebugLog.write("APP LIFECYCLE: phase=\(phase)")
+                DebugLog.flush()
             }
             switch scenePhase {
                 
@@ -554,6 +566,15 @@ struct ForMemoApp: App {
             queue: .main
         ) { _ in
             Task { @MainActor in
+                Self.remoteChangeSequence &+= 1
+                let remoteChangeSequence = Self.remoteChangeSequence
+                if DebugLog.isEnabled {
+                    DebugLog.writeCloudKitEvent(
+                        "remoteStoreChange sequence=\(remoteChangeSequence) phase=received"
+                    )
+                    DebugLog.flush()
+                }
+
                 TaskWidgetSnapshotStore.scheduleRefresh(
                     from: container.mainContext,
                     delay: .milliseconds(400)
@@ -585,10 +606,14 @@ struct ForMemoApp: App {
                         DebugLog.write("APP TASK: source=remoteChangeDebounce outcome=started")
                     }
 
-                    // 🔥 CloudKit remote change
-#if DEBUG
-                    AppLogger.notifications.debug("📡 CloudKit remote change settled")
-#endif
+                    // This is a Core Data store-change debounce, not proof that
+                    // a CloudKit import/export event has completed.
+                    if DebugLog.isEnabled {
+                        DebugLog.writeCloudKitEvent(
+                            "remoteStoreChange sequence=\(remoteChangeSequence) phase=settled"
+                        )
+                        DebugLog.flush()
+                    }
 
                     let context = container.mainContext
 

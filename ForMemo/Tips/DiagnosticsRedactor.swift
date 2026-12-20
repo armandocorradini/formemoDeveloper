@@ -43,7 +43,7 @@ enum DiagnosticsRedactor {
     private static func redactSensitiveDiagnosticFields(
         in text: String
     ) -> String {
-        let fields = #"(?im)(\b(?:relativePath|filePath|fileURL|originalName|filename|fileName|attachmentID|taskID|attachment|task|reason|details|last\s*event|session(?:ID)?)\s*[:=]\s*)[^\r\n]*"#
+        let fields = #"(?im)((?<!APP )\b(?:relativePath|filePath|fileURL|originalName|filename|fileName|attachmentID|taskID|attachment|task|reason|details|last\s*event|session(?:ID)?)\s*[:=]\s*)[^\r\n]*"#
         guard let regex = try? NSRegularExpression(pattern: fields) else {
             return text
         }
@@ -145,7 +145,7 @@ enum DiagnosticsRedactor {
     private static func redactTaskFields(
         in text: String
     ) -> String {
-        let pattern = #"(?im)(\b(?:Task(?:\s+Title)?|task|title)\s*[:=]\s*)[^\r\n]*"#
+        let pattern = #"(?im)((?<!APP )\b(?:Task(?:\s+Title)?|task|title)\s*[:=]\s*)[^\r\n]*"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else {
             return text
         }
