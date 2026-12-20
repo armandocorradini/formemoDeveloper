@@ -189,10 +189,18 @@ struct ForMemoApp: App {
                     eventName = "unknown"
                 }
 
-                let outcome = event.error == nil ? "completed" : "failed"
-                let duration = event.endDate.map {
-                    String(format: "%.2f", $0.timeIntervalSince(event.startDate))
-                } ?? "ongoing"
+                let duration: String
+                let outcome: String
+                if let endDate = event.endDate {
+                    duration = String(
+                        format: "%.2f",
+                        endDate.timeIntervalSince(event.startDate)
+                    )
+                    outcome = event.succeeded ? "completed" : "failed"
+                } else {
+                    duration = "ongoing"
+                    outcome = "ongoing"
+                }
 
                 // Record only event type, outcome, duration and numeric error code.
                 // Never include error descriptions, paths, account data or record IDs.
@@ -210,13 +218,37 @@ struct ForMemoApp: App {
         let appSettings = AppSettings.shared
         Task { @MainActor in
             let context = sharedContainer.mainContext
+            let diagnosticsEnabled = DebugLog.isEnabled
+
             let tAttachmentMigration = ContinuousClock.now
+            if diagnosticsEnabled {
+                DebugLog.write(
+                    "APP TASK: source=startupAttachmentMigration outcome=started hasChanges=\(context.hasChanges)"
+                )
+            }
             AttachmentMigration.runIfNeeded(context: context)
+            if diagnosticsEnabled {
+                DebugLog.write(
+                    "APP TASK: source=startupAttachmentMigration outcome=completed hasChanges=\(context.hasChanges) duration=\(ContinuousClock.now - tAttachmentMigration)"
+                )
+            }
             AppLogger.notifications.debug(
                 "⏱️ ACTIVE AttachmentMigration: \(ContinuousClock.now - tAttachmentMigration)"
             )
+
+            let walletMigrationStartedAt = diagnosticsEnabled ? ContinuousClock.now : nil
+            if diagnosticsEnabled {
+                DebugLog.write(
+                    "APP TASK: source=startupWalletMigration outcome=started hasChanges=\(context.hasChanges)"
+                )
+            }
             WalletMigrationService.runIfNeeded(context: context)
             WalletAsset.normalizePersistedKinds(in: context)
+            if let walletMigrationStartedAt {
+                DebugLog.write(
+                    "APP TASK: source=startupWalletMigration outcome=completed hasChanges=\(context.hasChanges) duration=\(ContinuousClock.now - walletMigrationStartedAt)"
+                )
+            }
             VaultAutoFillManager.shared.synchronize(using: context)
 
             if appSettings.autoDeleteCompletedAttachments {
@@ -362,7 +394,18 @@ struct ForMemoApp: App {
                     )
                     
                     // 1️⃣ Applica azioni notifiche
+                    let notificationActionDiagnosticsEnabled = DebugLog.isEnabled
+                    if notificationActionDiagnosticsEnabled {
+                        DebugLog.write(
+                            "APP TASK: source=activeNotificationActions outcome=started hasChanges=\(context.hasChanges)"
+                        )
+                    }
                     NotificationActionProcessor.shared.processAll(using: context)
+                    if notificationActionDiagnosticsEnabled {
+                        DebugLog.write(
+                            "APP TASK: source=activeNotificationActions outcome=completed hasChanges=\(context.hasChanges)"
+                        )
+                    }
 
                     // Coalesce this refresh with any CloudKit store-change refresh
                     // arriving as the app becomes active.
@@ -429,16 +472,25 @@ struct ForMemoApp: App {
             case .inactive:
                 let context = container.mainContext
                 if context.hasChanges {
+                    let diagnosticsEnabled = DebugLog.isEnabled
+                    let saveStartedAt = diagnosticsEnabled ? ContinuousClock.now : nil
+                    if diagnosticsEnabled {
+                        DebugLog.write("APP WRITE: source=scene.inactive outcome=started")
+                    }
                     do {
                         try context.save()
-                        if DebugLog.isEnabled {
-                            DebugLog.write("APP LIFECYCLE: inactive context save completed")
+                        if let saveStartedAt {
+                            DebugLog.write(
+                                "APP WRITE: source=scene.inactive outcome=completed duration=\(ContinuousClock.now - saveStartedAt)"
+                            )
                         }
                     } catch {
-                        if DebugLog.isEnabled {
-                            DebugLog.write("APP LIFECYCLE: inactive context save failed")
+                        if diagnosticsEnabled {
+                            DebugLog.write("APP WRITE: source=scene.inactive outcome=failed")
                         }
                     }
+                } else if DebugLog.isEnabled {
+                    DebugLog.write("APP WRITE: source=scene.inactive outcome=skipped reason=noChanges")
                 }
                 
             case .background:
@@ -458,18 +510,25 @@ struct ForMemoApp: App {
 
                 let context = container.mainContext
                 if context.hasChanges {
+                    let diagnosticsEnabled = DebugLog.isEnabled
+                    let saveStartedAt = diagnosticsEnabled ? ContinuousClock.now : nil
+                    if diagnosticsEnabled {
+                        DebugLog.write("APP WRITE: source=scene.background outcome=started")
+                    }
                     do {
                         try context.save()
-                        if DebugLog.isEnabled {
-                            DebugLog.write("APP LIFECYCLE: background context save completed")
+                        if let saveStartedAt {
+                            DebugLog.write(
+                                "APP WRITE: source=scene.background outcome=completed duration=\(ContinuousClock.now - saveStartedAt)"
+                            )
                         }
                     } catch {
-                        if DebugLog.isEnabled {
-                            DebugLog.write("APP LIFECYCLE: background context save failed")
+                        if diagnosticsEnabled {
+                            DebugLog.write("APP WRITE: source=scene.background outcome=failed")
                         }
                     }
                 } else if DebugLog.isEnabled {
-                    DebugLog.write("APP LIFECYCLE: background context save skipped (no changes)")
+                    DebugLog.write("APP WRITE: source=scene.background outcome=skipped reason=noChanges")
                 }
                 
                 // Preserve the existing widget snapshot refresh behavior.
@@ -508,12 +567,22 @@ struct ForMemoApp: App {
                 // restarts the pending refresh. The final event in a burst is
                 // therefore guaranteed to schedule one UI refresh.
                 Self.remoteChangeDebounceTask?.cancel()
+                if DebugLog.isEnabled {
+                    DebugLog.write("APP TASK: source=remoteChangeDebounce outcome=scheduled")
+                }
                 Self.remoteChangeDebounceTask = Task { @MainActor in
                     do {
                         try await Task.sleep(for: .milliseconds(600))
                         try Task.checkCancellation()
                     } catch {
+                        if DebugLog.isEnabled {
+                            DebugLog.write("APP TASK: source=remoteChangeDebounce outcome=cancelled")
+                        }
                         return
+                    }
+
+                    if DebugLog.isEnabled {
+                        DebugLog.write("APP TASK: source=remoteChangeDebounce outcome=started")
                     }
 
                     // 🔥 CloudKit remote change
@@ -544,6 +613,10 @@ struct ForMemoApp: App {
                         name: .attachmentsShouldRefresh,
                         object: nil
                     )
+
+                    if DebugLog.isEnabled {
+                        DebugLog.write("APP TASK: source=remoteChangeDebounce outcome=completed")
+                    }
                 }
             }
         }
@@ -588,6 +661,9 @@ struct ForMemoApp: App {
     ) {
         remoteAssetCleanupTask?.cancel()
 
+        if DebugLog.isEnabled {
+            DebugLog.write("APP TASK: source=remoteAssetCleanup outcome=scheduled")
+        }
         remoteAssetCleanupTask = Task { @MainActor in
             do {
                 // Let SwiftData finish applying the remote transaction(s)
@@ -595,10 +671,19 @@ struct ForMemoApp: App {
                 try await Task.sleep(for: .seconds(2))
                 try Task.checkCancellation()
 
+                if DebugLog.isEnabled {
+                    DebugLog.write("APP TASK: source=remoteAssetCleanup outcome=started")
+                }
                 try RemoteAssetCleanupCoordinator.shared.cleanup(
                     context: context
                 )
+                if DebugLog.isEnabled {
+                    DebugLog.write("APP TASK: source=remoteAssetCleanup outcome=completed")
+                }
             } catch is CancellationError {
+                if DebugLog.isEnabled {
+                    DebugLog.write("APP TASK: source=remoteAssetCleanup outcome=cancelled")
+                }
                 // A newer remote change superseded this cleanup.
             } catch {
                 AppLogger.persistence.error(
@@ -669,7 +754,23 @@ struct ForMemoApp: App {
         }
         
         if deletedSomething {
-            try? context.save()
+            let diagnosticsEnabled = DebugLog.isEnabled
+            let saveStartedAt = diagnosticsEnabled ? ContinuousClock.now : nil
+            if diagnosticsEnabled {
+                DebugLog.write("APP WRITE: source=recentlyDeletedCleanup outcome=started")
+            }
+            do {
+                try context.save()
+                if let saveStartedAt {
+                    DebugLog.write(
+                        "APP WRITE: source=recentlyDeletedCleanup outcome=completed duration=\(ContinuousClock.now - saveStartedAt)"
+                    )
+                }
+            } catch {
+                if diagnosticsEnabled {
+                    DebugLog.write("APP WRITE: source=recentlyDeletedCleanup outcome=failed")
+                }
+            }
         }
     }
 }
