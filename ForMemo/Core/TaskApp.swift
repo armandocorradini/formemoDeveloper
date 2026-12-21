@@ -56,7 +56,10 @@ struct ForMemoApp: App {
     
     private static var remoteChangeDebounceTask: Task<Void, Never>?
     private static var remoteAssetCleanupTask: Task<Void, Never>?
+    #if DEBUG
     private static var cloudKitEventObserver: NSObjectProtocol?
+    private static var cloudKitRuntimeTracker = CloudKitRuntimeEventTracker()
+    #endif
     private static var remoteChangeSequence: UInt64 = 0
 
     
@@ -164,6 +167,7 @@ struct ForMemoApp: App {
             }
         }
 
+        #if DEBUG
         // Observe CloudKit mirroring events without recording user data.
         if Self.cloudKitEventObserver == nil {
             Self.cloudKitEventObserver = NotificationCenter.default.addObserver(
@@ -213,6 +217,23 @@ struct ForMemoApp: App {
                 // Keep the diagnostic free of record IDs, account data and error text.
                 let errorCode = event.error.map { ($0 as NSError).code }
                 let errorSuffix = errorCode.map { " errorCode=\($0)" } ?? ""
+                let eventID = event.identifier
+                let eventStart = event.startDate
+                let eventEnd = event.endDate
+                let eventSucceeded = event.succeeded
+                Task { @MainActor in
+                    Self.cloudKitRuntimeTracker.record(
+                        identifier: eventID,
+                        type: eventName,
+                        startDate: eventStart,
+                        endDate: eventEnd,
+                        succeeded: eventSucceeded
+                    )
+                    DebugLog.writeCloudKitEvent(
+                        "runtimeTimeline \(Self.cloudKitRuntimeTracker.diagnosticSummary)"
+                    )
+                    DebugLog.flush()
+                }
                 DebugLog.writeCloudKitEvent(
                     "id=\(event.identifier.uuidString) type=\(eventName) " +
                     "outcome=\(outcome) succeeded=\(event.succeeded) " +
@@ -222,6 +243,7 @@ struct ForMemoApp: App {
                 DebugLog.flush()
             }
         }
+        #endif
 
         NotificationManager.shared.modelContainer = sharedContainer
         CloudSettingsSync.shared.start()
@@ -370,7 +392,14 @@ struct ForMemoApp: App {
                 case .background: phase = "background"
                 @unknown default: phase = "unknown"
                 }
+                #if DEBUG
+                Self.cloudKitRuntimeTracker.setLifecyclePhase(phase)
+                DebugLog.write(
+                    "APP LIFECYCLE: phase=\(phase) cloudKit{\(Self.cloudKitRuntimeTracker.diagnosticSummary)}"
+                )
+                #else
                 DebugLog.write("APP LIFECYCLE: phase=\(phase)")
+                #endif
                 DebugLog.flush()
             }
             switch scenePhase {

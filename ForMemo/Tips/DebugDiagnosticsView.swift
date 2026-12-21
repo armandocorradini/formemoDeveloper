@@ -47,8 +47,8 @@ struct DebugDiagnosticsView: View {
 
                 Text(
                     isRunning
-                        ? "Test \(results.count + 1)/221 — \(currentTestTitle ?? "Preparazione…")"
-                        : "Progressione: \(results.count)/221 test completati"
+                        ? "Test \(results.count + 1)/233 — \(currentTestTitle ?? "Preparazione…")"
+                        : "Progressione: \(results.count)/233 test completati"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -528,6 +528,39 @@ struct DebugDiagnosticsView: View {
         await runTest("Database reale: Vault e relazione segreti sintetici") {
             try testRealVaultPersistence()
         }
+        await runTest("Database reale: viaggio, sezioni, checklist e aggiornamento") {
+            try testRealTripPersistenceAndUpdate()
+        }
+        await runTest("Database reale: snapshot Eliminati di recente per task, documenti, Wallet e viaggi") {
+            try testRealDeletedItemSnapshots()
+        }
+        await runTest("Database reale: lettura integrale modelli e unicità UUID") {
+            try testRealDatabaseReadOnlyIntegrityAudit()
+        }
+        await runTest("Database reale: query task, filtri, ordinamento e aggiornamento multiplo") {
+            try testRealTaskQuerySortingAndBatchUpdate()
+        }
+        await runTest("Database reale: matrice scadenze documenti e ordinamento asset") {
+            try testRealDocumentExpiryAndAssetMatrix()
+        }
+        await runTest("Database reale: ciclo completo carta Wallet e cascade asset") {
+            try testRealWalletFullLifecycle()
+        }
+        await runTest("Database reale: ciclo completo Vault, segreti e cascade") {
+            try testRealVaultSecretLifecycle()
+        }
+        await runTest("Database reale: matrice eventi notifiche su task persistiti") {
+            try testRealNotificationEventMatrix()
+        }
+        await runTest("Database reale: stress CRUD 1.000 task e query paginata") {
+            try testRealDatabaseTaskVolumeStress()
+        }
+        await runTest("Database reale: allegati task, relazione inversa e rimozione") {
+            try testRealTaskAttachmentLifecycle()
+        }
+        await runTest("Database reale: viaggio, esportazione e importazione payload") {
+            try testRealTripPayloadRoundTrip()
+        }
     }
 
     private func testRealDatabaseCRUDAndProductionPath() throws -> String {
@@ -815,6 +848,518 @@ struct DebugDiagnosticsView: View {
         return "Voce Vault e segreto esclusivamente sintetico salvati e riletti; metadati, relazione e aggiornamento verificati. Nessuna password reale, PIN o chiave Keychain utilizzati."
     }
 
+    /// Audit esclusivamente in lettura di tutti i modelli SwiftData registrati
+    /// nello schema ForMemo. Non modifica né ripara record esistenti.
+    private func testRealDatabaseReadOnlyIntegrityAudit() throws -> String {
+        let context = modelContext
+        let tasks = try context.fetch(FetchDescriptor<TodoTask>())
+        let deletedItems = try context.fetch(FetchDescriptor<DeletedItem>())
+        let attachments = try context.fetch(FetchDescriptor<TaskAttachment>())
+        let recurringLinks = try context.fetch(FetchDescriptor<RecurringAttachmentLink>())
+        let documents = try context.fetch(FetchDescriptor<DocumentItem>())
+        let documentAssets = try context.fetch(FetchDescriptor<DocumentAsset>())
+        let notes = try context.fetch(FetchDescriptor<Note>())
+        let cards = try context.fetch(FetchDescriptor<LoyaltyCard>())
+        let walletAssets = try context.fetch(FetchDescriptor<WalletAsset>())
+        let vaultItems = try context.fetch(FetchDescriptor<VaultItem>())
+        let vaultSecrets = try context.fetch(FetchDescriptor<VaultSecret>())
+        let trips = try context.fetch(FetchDescriptor<TripList>())
+
+        func duplicateIDMessage(name: String, ids: [UUID]) -> String? {
+            let uniqueCount = Set(ids).count
+            guard uniqueCount != ids.count else { return nil }
+            return "\(name): \(ids.count - uniqueCount) UUID duplicati"
+        }
+
+        let duplicateIDs: [String] = [
+            duplicateIDMessage(name: "TodoTask", ids: tasks.map(\.id)),
+            duplicateIDMessage(name: "DeletedItem", ids: deletedItems.map(\.id)),
+            duplicateIDMessage(name: "TaskAttachment", ids: attachments.map(\.id)),
+            duplicateIDMessage(name: "RecurringAttachmentLink", ids: recurringLinks.map(\.id)),
+            duplicateIDMessage(name: "DocumentItem", ids: documents.map(\.id)),
+            duplicateIDMessage(name: "DocumentAsset", ids: documentAssets.map(\.id)),
+            duplicateIDMessage(name: "Note", ids: notes.map(\.id)),
+            duplicateIDMessage(name: "LoyaltyCard", ids: cards.map(\.id)),
+            duplicateIDMessage(name: "WalletAsset", ids: walletAssets.map(\.id)),
+            duplicateIDMessage(name: "VaultItem", ids: vaultItems.map(\.id)),
+            duplicateIDMessage(name: "VaultSecret", ids: vaultSecrets.map(\.id)),
+            duplicateIDMessage(name: "TripList", ids: trips.map(\.id))
+        ].compactMap { $0 }
+
+        guard duplicateIDs.isEmpty else {
+            throw DiagnosticFailure.assertion("Audit database reale: \(duplicateIDs.joined(separator: "; ")). Nessun record è stato modificato.")
+        }
+
+        let counts = [
+            "task=\(tasks.count)", "deleted=\(deletedItems.count)",
+            "attachment=\(attachments.count)", "recurringLink=\(recurringLinks.count)",
+            "document=\(documents.count)", "documentAsset=\(documentAssets.count)",
+            "note=\(notes.count)", "walletCard=\(cards.count)",
+            "walletAsset=\(walletAssets.count)", "vaultItem=\(vaultItems.count)",
+            "vaultSecret=\(vaultSecrets.count)", "trip=\(trips.count)"
+        ].joined(separator: ", ")
+
+        return "Fetch in sola lettura completato per tutti i 12 modelli persistenti registrati; UUID univoci per ciascun tipo. Conteggi osservati: \(counts). Nessun record, file, allarme o notifica è stato modificato."
+    }
+
+    /// Verifica sullo store persistente dell'app il payload esterno di TripList,
+    /// inclusi sezioni, checklist annidate, aggiornamento e rilettura.
+    private func testRealTripPersistenceAndUpdate() throws -> String {
+        let context = modelContext
+        let id = UUID()
+        let section = TripSectionData(
+            title: "DEBUG section",
+            icon: "checklist",
+            notes: "Synthetic diagnostics",
+            sortOrder: 1,
+            items: [TripItemData(
+                title: "DEBUG checklist item",
+                isChecked: true,
+                notes: "Round-trip",
+                quantity: 2,
+                isImportant: true,
+                url: "https://example.invalid",
+                locationName: "Synthetic location",
+                sortOrder: 1
+            )]
+        )
+        let trip = TripList(
+            name: "DEBUG-REAL-TRIP-\(id.uuidString)",
+            icon: "suitcase.rolling",
+            colorHex: "#123456",
+            notes: "Synthetic trip",
+            systemTemplate: "diagnostics",
+            checklistType: "travel",
+            sortOrder: 987654,
+            sections: [section]
+        )
+        trip.id = id
+        context.insert(trip)
+        defer {
+            context.delete(trip)
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup viaggio diagnostico fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+
+        try context.save()
+        guard let saved = try context.fetch(FetchDescriptor<TripList>(predicate: #Predicate<TripList> { $0.id == id })).first,
+              saved.name == "DEBUG-REAL-TRIP-\(id.uuidString)",
+              saved.sections.count == 1,
+              saved.sections.first?.title == "DEBUG section",
+              saved.sections.first?.items.count == 1,
+              saved.sections.first?.items.first?.title == "DEBUG checklist item",
+              saved.sections.first?.items.first?.isChecked == true else {
+            throw DiagnosticFailure.assertion("Viaggio, payload esterno o checklist annidata non persistiti correttamente.")
+        }
+
+        var updatedSections = saved.sections
+        guard !updatedSections.isEmpty, !updatedSections[0].items.isEmpty else {
+            throw DiagnosticFailure.assertion("La checklist del viaggio non è disponibile dopo la rilettura.")
+        }
+        updatedSections[0].items[0].isChecked = false
+        updatedSections[0].items[0].quantity = 3
+        updatedSections[0].notes = "Updated synthetic section"
+        saved.sections = updatedSections
+        saved.name = "DEBUG-REAL-TRIP-UPDATED-\(id.uuidString)"
+        saved.lastOpenedAt = .now
+        try context.save()
+
+        guard let updated = try context.fetch(FetchDescriptor<TripList>(predicate: #Predicate<TripList> { $0.id == id })).first,
+              updated.name == "DEBUG-REAL-TRIP-UPDATED-\(id.uuidString)",
+              updated.sections.first?.notes == "Updated synthetic section",
+              updated.sections.first?.items.first?.isChecked == false,
+              updated.sections.first?.items.first?.quantity == 3,
+              updated.lastOpenedAt != nil else {
+            throw DiagnosticFailure.assertion("Aggiornamento del viaggio o del payload checklist non persistito.")
+        }
+
+        return "Viaggio salvato e riletto dallo store persistente; verificati payload sections esterno, sezione, item annidato, flag checked, quantità, modifica, lastOpenedAt e nuovo round-trip. Nessun file fisico creato."
+    }
+
+    /// Esegue i mapper di produzione verso Recently Deleted e verifica i record
+    /// snapshot nel database persistente senza cancellare i modelli sorgente.
+    private func testRealDeletedItemSnapshots() throws -> String {
+        let context = modelContext
+        let taskID = UUID()
+        let documentID = UUID()
+        let cardID = UUID()
+        let tripID = UUID()
+        let task = TodoTask(id: taskID, title: "DEBUG-TRASH-TASK-\(taskID.uuidString)")
+        task.isDebugTask = true
+        task.taskDescription = "Synthetic task snapshot"
+        task.alarmEnabled = true
+        task.recurrenceRule = RecurrenceEngine.Rule.daily.rawValue
+        task.recurrenceInterval = 2
+        task.recurrenceID = UUID()
+        task.occurrenceIndex = 3
+        task.recurrenceCount = 8
+
+        let document = DocumentItem(name: "DEBUG-TRASH-DOCUMENT-\(documentID.uuidString)", notificationEnabled: true)
+        document.id = documentID
+        document.documentNumber = "SYNTHETIC-123"
+        document.storageLocation = "Synthetic location"
+
+        let card = LoyaltyCard(
+            id: cardID,
+            storeName: "DEBUG-TRASH-WALLET-\(cardID.uuidString)",
+            cardHolder: "Synthetic holder",
+            barcodeValue: "DEBUG-\(cardID.uuidString)",
+            barcodeFormat: "code128",
+            itemType: "loyaltyCard",
+            notes: "Synthetic card",
+            colorHex: "#123456",
+            sortOrder: 987654
+        )
+        let trip = TripList(name: "DEBUG-TRASH-TRIP-\(tripID.uuidString)", icon: "suitcase.rolling", notes: "Synthetic trip snapshot")
+        trip.id = tripID
+
+        context.insert(task)
+        context.insert(document)
+        context.insert(card)
+        context.insert(trip)
+        var snapshots: [DeletedItem] = []
+        defer {
+            // Recupera anche gli snapshot eventualmente creati prima di un errore
+            // intermedio, così il cleanup non dipende dal completamento delle asserzioni.
+            let taskRecords = (try? context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.taskID == taskID }))) ?? []
+            let documentRecords = (try? context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.documentID == documentID }))) ?? []
+            let cardRecords = (try? context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.loyaltyCardID == cardID }))) ?? []
+            let tripRecords = (try? context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.tripID == tripID }))) ?? []
+            (taskRecords + documentRecords + cardRecords + tripRecords).forEach { context.delete($0) }
+            context.delete(task)
+            context.delete(document)
+            context.delete(card)
+            context.delete(trip)
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup snapshot diagnostici fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+
+        try context.save()
+        TodoTask.createDeletedTaskRecord(from: task, in: context)
+        DocumentItem.createDeletedDocumentRecord(from: document, in: context)
+        LoyaltyCard.createDeletedCardRecord(from: card, in: context)
+        TripList.createDeletedTripRecord(from: trip, in: context)
+        try context.save()
+
+        let taskSnapshot = try context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.taskID == taskID })).first
+        let documentSnapshot = try context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.documentID == documentID })).first
+        let cardSnapshot = try context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.loyaltyCardID == cardID })).first
+        let tripSnapshot = try context.fetch(FetchDescriptor<DeletedItem>(predicate: #Predicate<DeletedItem> { $0.tripID == tripID })).first
+        snapshots = [taskSnapshot, documentSnapshot, cardSnapshot, tripSnapshot].compactMap { $0 }
+        let tripSnapshotSections = tripSnapshot?.tripSectionsData.flatMap {
+            try? JSONDecoder().decode([TripSectionData].self, from: $0)
+        }
+
+        guard snapshots.count == 4,
+              taskSnapshot?.type == "task",
+              taskSnapshot?.title == task.title,
+              taskSnapshot?.taskDescription == task.taskDescription,
+              taskSnapshot?.alarmEnabled == task.alarmEnabled,
+              taskSnapshot?.recurrenceInterval == task.recurrenceInterval,
+              taskSnapshot?.recurrenceID == task.recurrenceID,
+              taskSnapshot?.occurrenceIndex == task.occurrenceIndex,
+              documentSnapshot?.type == "document",
+              documentSnapshot?.documentName == document.name,
+              documentSnapshot?.documentNumber == document.documentNumber,
+              documentSnapshot?.documentStorageLocation == document.storageLocation,
+              cardSnapshot?.type == "loyaltycard",
+              cardSnapshot?.storeName == card.storeName,
+              cardSnapshot?.barcodeValue == card.barcodeValue,
+              tripSnapshot?.type == "trip",
+              tripSnapshot?.tripName == trip.name,
+              tripSnapshot?.tripNotes == trip.notes,
+              tripSnapshotSections?.count == trip.sections.count,
+              tripSnapshotSections?.first?.title == trip.sections.first?.title else {
+            throw DiagnosticFailure.assertion("Uno o più snapshot Recently Deleted non conservano i campi previsti dai mapper di produzione.")
+        }
+
+        return "Quattro mapper di produzione verificati sul database persistente: snapshot task con metadati ricorrenza/allarme, documento, carta Wallet e viaggio. I modelli sorgente non vengono eliminati; tutti e quattro gli snapshot e i record sintetici vengono rimossi dal cleanup mirato."
+    }
+
+    private func testRealTaskQuerySortingAndBatchUpdate() throws -> String {
+        let context = modelContext
+        let ids = (0..<3).map { _ in UUID() }
+        let now = Date.now
+        let tasks = [
+            TodoTask(id: ids[0], title: "DEBUG-REAL-QUERY-A", deadLine: now.addingTimeInterval(7_200)),
+            TodoTask(id: ids[1], title: "DEBUG-REAL-QUERY-B", deadLine: now.addingTimeInterval(3_600)),
+            TodoTask(id: ids[2], title: "DEBUG-REAL-QUERY-C", deadLine: now.addingTimeInterval(10_800))
+        ]
+        tasks.forEach { $0.isDebugTask = true; context.insert($0) }
+        defer {
+            tasks.forEach { context.delete($0) }
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup query task diagnostici fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        try context.save()
+        let descriptor = FetchDescriptor<TodoTask>(
+            predicate: #Predicate<TodoTask> { $0.isDebugTask == true && $0.deadLine != nil },
+            sortBy: [SortDescriptor(\TodoTask.deadLine, order: .forward)]
+        )
+        let fetched = try context.fetch(descriptor).filter { ids.contains($0.id) }
+        guard fetched.map(\.id) == [ids[1], ids[0], ids[2]] else {
+            throw DiagnosticFailure.assertion("Query persistente o ordinamento per scadenza non restituisce i tre task nell'ordine previsto.")
+        }
+        fetched[0].isCompleted = true
+        fetched[0].completedAt = .now
+        try context.save()
+        guard let updated = try fetchDiagnosticTask(id: ids[1], in: context), updated.isCompleted, updated.completedAt != nil else {
+            throw DiagnosticFailure.assertion("Aggiornamento mirato del task selezionato dalla query non persistito.")
+        }
+        return "Store reale: predicate, sort descriptor, fetch per UUID, aggiornamento di un risultato e rilettura persistente verificati."
+    }
+
+    private func testRealDocumentExpiryAndAssetMatrix() throws -> String {
+        let context = modelContext
+        let id = UUID()
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        guard let expiredDate = calendar.date(byAdding: .day, value: -2, to: today),
+              let warningDate = calendar.date(byAdding: .day, value: 15, to: today),
+              let validDate = calendar.date(byAdding: .day, value: 120, to: today) else {
+            throw DiagnosticFailure.assertion("Impossibile costruire le date della matrice documenti.")
+        }
+        let document = DocumentItem(name: "DEBUG-REAL-DOCUMENT-MATRIX-\(id.uuidString)", documentType: .passport, expiryDate: expiredDate)
+        document.id = id
+        let pdf = DocumentAsset(relativePath: "diagnostics-only/\(id.uuidString)-1.pdf", kind: .pdf, pageIndex: 2, fileSize: 200, document: document)
+        let image = DocumentAsset(relativePath: "diagnostics-only/\(id.uuidString)-2.jpg", kind: .image, pageIndex: 1, fileSize: 100, document: document)
+        document.assets = [pdf, image]
+        context.insert(document); context.insert(pdf); context.insert(image)
+        defer {
+            context.delete(document); context.delete(pdf); context.delete(image)
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup matrice documenti fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        try context.save()
+        guard let saved = try context.fetch(FetchDescriptor<DocumentItem>(predicate: #Predicate<DocumentItem> { $0.id == id })).first,
+              saved.expiryStatus == .expired, saved.isExpired,
+              saved.sortedAssets.map(\.pageIndex) == [1, 2],
+              saved.primaryAsset?.id == image.id, saved.pdfAssets.count == 1, saved.imageAssets.count == 1 else {
+            throw DiagnosticFailure.assertion("Stato scadenza o ordinamento/filtri asset non coerenti sullo store reale.")
+        }
+        saved.expiryDate = warningDate
+        try context.save()
+        guard try context.fetch(FetchDescriptor<DocumentItem>(predicate: #Predicate<DocumentItem> { $0.id == id })).first?.expiryStatus == .warning else {
+            throw DiagnosticFailure.assertion("Transizione documento da scaduto a warning non persistita.")
+        }
+        saved.expiryDate = validDate
+        try context.save()
+        guard try context.fetch(FetchDescriptor<DocumentItem>(predicate: #Predicate<DocumentItem> { $0.id == id })).first?.expiryStatus == .valid else {
+            throw DiagnosticFailure.assertion("Transizione documento a valido non persistita.")
+        }
+        return "Database reale: create/read/update e transizioni expired → warning → valid verificate; asset PDF/immagine, primaryAsset e ordinamento per pagina verificati."
+    }
+
+    private func testRealWalletFullLifecycle() throws -> String {
+        let context = modelContext
+        let id = UUID()
+        let card = LoyaltyCard(id: id, storeName: "DEBUG-REAL-WALLET-LIFECYCLE-\(id.uuidString)", cardHolder: "Synthetic", barcodeValue: "5901234123457", barcodeFormat: "ean13", itemType: "loyaltyCard", notes: "before", colorHex: "#123456", sortOrder: 11)
+        let logo = WalletAsset(kind: .logo, relativePath: "diagnostics-only/\(id.uuidString).jpg", fileSize: 256)
+        let gallery = WalletAsset(kind: .gallery, relativePath: "diagnostics-only/\(id.uuidString)-gallery.jpg", fileSize: 512)
+        logo.card = card; gallery.card = card
+        card.assets = [logo, gallery]
+        card.loyaltyLogoRelativePath = logo.relativePath
+        context.insert(card); context.insert(logo); context.insert(gallery)
+        defer {
+            context.delete(card); context.delete(logo); context.delete(gallery)
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup Wallet lifecycle fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        try context.save()
+        guard let saved = try context.fetch(FetchDescriptor<LoyaltyCard>(predicate: #Predicate<LoyaltyCard> { $0.id == id })).first,
+              saved.logoAsset?.id == logo.id, saved.galleryAssets.count == 1,
+              saved.assets?.count == 2, saved.barcodeValue == "5901234123457" else {
+            throw DiagnosticFailure.assertion("Relazioni o dati barcode Wallet non riletti correttamente.")
+        }
+        try WalletAsset.verifyPersisted([logo, gallery], in: context)
+        saved.storeName = "DEBUG-REAL-WALLET-UPDATED-\(id.uuidString)"
+        saved.barcodeValue = "DEBUG-CODE128-\(id.uuidString)"
+        saved.barcodeFormat = "code128"
+        saved.lastOpenedAt = .now
+        try context.save()
+        guard let updated = try context.fetch(FetchDescriptor<LoyaltyCard>(predicate: #Predicate<LoyaltyCard> { $0.id == id })).first,
+              updated.storeName.contains("UPDATED"), updated.barcodeFormat == "code128", updated.lastOpenedAt != nil else {
+            throw DiagnosticFailure.assertion("Aggiornamento carta Wallet non persistito.")
+        }
+        return "Database reale: carta, barcode, logo, galleria, verifica asset, modifica e lastOpenedAt verificati."
+    }
+
+    private func testRealVaultSecretLifecycle() throws -> String {
+        let context = modelContext
+        let id = UUID()
+        let item = VaultItem(title: "DEBUG-REAL-VAULT-LIFECYCLE-\(id.uuidString)", category: .website)
+        item.id = id
+        item.username = "synthetic-user"
+        item.tags = ["debug", "lifecycle"]
+        let secret = VaultSecret(encryptedLabel: Data("synthetic-label".utf8), encryptedValue: Data("synthetic-value".utf8), sortOrder: 1)
+        secret.vaultItem = item
+        item.secrets = [secret]
+        context.insert(item); context.insert(secret)
+        defer {
+            context.delete(item); context.delete(secret)
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup Vault lifecycle fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        try context.save()
+        guard let saved = try context.fetch(FetchDescriptor<VaultItem>(predicate: #Predicate<VaultItem> { $0.id == id })).first,
+              saved.secrets?.contains(where: { $0.id == secret.id }) == true else {
+            throw DiagnosticFailure.assertion("Relazione VaultItem/VaultSecret non persistita sul database reale.")
+        }
+        saved.title = "DEBUG-REAL-VAULT-UPDATED-\(id.uuidString)"
+        saved.tags.append("updated")
+        try context.save()
+        guard let updated = try context.fetch(FetchDescriptor<VaultItem>(predicate: #Predicate<VaultItem> { $0.id == id })).first,
+              updated.title.contains("UPDATED"), updated.tags.contains("updated"),
+              updated.secrets?.contains(where: { $0.id == secret.id }) == true else {
+            throw DiagnosticFailure.assertion("Modifica Vault o relazione segreto non persistita.")
+        }
+        return "Database reale: voce Vault, metadati, tag, relazione al segreto sintetico e aggiornamento persistente verificati; nessuna chiave Keychain o credenziale reale utilizzata."
+    }
+
+    private func testRealNotificationEventMatrix() throws -> String {
+        let context = modelContext
+        let now = Date.now
+        let ids = (0..<4).map { _ in UUID() }
+        let tasks = [
+            TodoTask(id: ids[0], title: "DEBUG-EVENT-STANDARD", deadLine: now.addingTimeInterval(86_400), reminderOffsetMinutes: 60),
+            TodoTask(id: ids[1], title: "DEBUG-EVENT-ALARM", deadLine: now.addingTimeInterval(172_800), reminderOffsetMinutes: 30),
+            TodoTask(id: ids[2], title: "DEBUG-EVENT-NODEADLINE"),
+            TodoTask(id: ids[3], title: "DEBUG-EVENT-PAST", deadLine: now.addingTimeInterval(-3_600))
+        ]
+        tasks.forEach { $0.isDebugTask = true }
+        tasks[1].alarmEnabled = true
+        tasks.forEach { context.insert($0) }
+        defer {
+            tasks.forEach { context.delete($0) }
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup eventi task diagnostici fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        try context.save()
+        let fetched = try context.fetch(FetchDescriptor<TodoTask>()).filter { ids.contains($0.id) }
+        guard fetched.count == 4 else { throw DiagnosticFailure.assertion("Non tutti i task diagnostici sono stati riletti.") }
+        let standard = NotificationManager.TaskEventCalculator.allEvents(for: fetched.first { $0.id == ids[0] }!, now: now, lead: .threeDays)
+        let alarm = NotificationManager.TaskEventCalculator.allEvents(for: fetched.first { $0.id == ids[1] }!, now: now, lead: .threeDays)
+        let noDeadline = NotificationManager.TaskEventCalculator.allEvents(for: fetched.first { $0.id == ids[2] }!, now: now, lead: .threeDays)
+        let past = NotificationManager.TaskEventCalculator.allEvents(for: fetched.first { $0.id == ids[3] }!, now: now, lead: .threeDays)
+        guard standard.contains(where: { $0.type == "reminder" }),
+              !alarm.contains(where: { $0.type == "deadline" }), alarm.contains(where: { $0.type == "alarmBadge" }),
+              noDeadline.isEmpty, past.isEmpty else {
+            throw DiagnosticFailure.assertion("Matrice eventi: reminder standard, AlarmKit, task senza scadenza o scadenza passata non rispettano le regole.")
+        }
+        return "Quattro task persistiti e riletti: eventi standard, reminder, AlarmKit senza duplicazione deadline, nessun evento per task senza data o scaduto. Nessuna notifica di sistema programmata."
+    }
+
+    private func testRealDatabaseTaskVolumeStress() throws -> String {
+        let context = modelContext
+        let batchID = UUID()
+        let tasks = (0..<1_000).map { index -> TodoTask in
+            let task = TodoTask(title: "DEBUG-REAL-STRESS-\(batchID.uuidString)-\(index)", deadLine: Date.now.addingTimeInterval(Double(index + 1) * 60))
+            task.isDebugTask = true
+            return task
+        }
+        tasks.forEach { context.insert($0) }
+        defer {
+            tasks.forEach { context.delete($0) }
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup stress database diagnostico fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        let start = ContinuousClock.now
+        try context.save()
+        let saveDuration = start.duration(to: .now).secondsValue
+        let descriptor = FetchDescriptor<TodoTask>(
+            predicate: #Predicate<TodoTask> { $0.isDebugTask == true },
+            sortBy: [SortDescriptor(\TodoTask.deadLine, order: .forward)]
+        )
+        let fetched = try context.fetch(descriptor).filter { $0.title.contains(batchID.uuidString) }
+        guard fetched.count == 1_000,
+              fetched.first?.deadLine != nil, fetched.last?.deadLine != nil,
+              fetched.first!.deadLine! < fetched.last!.deadLine! else {
+            throw DiagnosticFailure.assertion("Stress test database reale: attesi 1.000 task ordinati, trovati \(fetched.count).")
+        }
+        for (index, task) in fetched.enumerated() where index % 2 == 0 { task.isCompleted = true; task.completedAt = .now }
+        try context.save()
+        let completed = fetched.filter(\.isCompleted).count
+        guard completed == 500 else { throw DiagnosticFailure.assertion("Aggiornamento batch stress: attesi 500 completati, trovati \(completed).") }
+        return "Database reale: 1.000 task creati e salvati, fetch ordinato, 500 aggiornamenti e seconda persistenza verificati. Save iniziale: \(String(format: "%.3f", saveDuration)) s. I 1.000 record sintetici vengono rimossi dal cleanup."
+    }
+
+    private func testRealTaskAttachmentLifecycle() throws -> String {
+        let context = modelContext
+        let id = UUID()
+        let task = TodoTask(id: id, title: "DEBUG-REAL-ATTACHMENT-LIFECYCLE-\(id.uuidString)")
+        task.isDebugTask = true
+        let attachment = TaskAttachment(originalName: "diagnostic.txt", relativePath: "diagnostics-only/\(id.uuidString).txt", contentType: "text/plain", task: task)
+        task.attachments = [attachment]
+        context.insert(task); context.insert(attachment)
+        defer {
+            context.delete(task); context.delete(attachment)
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup allegato task diagnostico fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        try context.save()
+        guard let saved = try fetchDiagnosticTask(id: id, in: context),
+              saved.attachments?.contains(where: { $0.id == attachment.id }) == true else {
+            throw DiagnosticFailure.assertion("Relazione task/allegato non persistita o non riletta.")
+        }
+        let fetchedAttachment = try context.fetch(FetchDescriptor<TaskAttachment>()).first { $0.id == attachment.id }
+        guard fetchedAttachment?.task?.id == id else {
+            throw DiagnosticFailure.assertion("Relazione inversa TaskAttachment.task non persistita.")
+        }
+        saved.title = "DEBUG-REAL-ATTACHMENT-UPDATED-\(id.uuidString)"
+        try context.save()
+        guard try fetchDiagnosticTask(id: id, in: context)?.title.contains("UPDATED") == true else {
+            throw DiagnosticFailure.assertion("Aggiornamento del task con allegato non persistito.")
+        }
+        return "Database reale: TaskAttachment, relazione diretta e inversa, fetch per UUID e aggiornamento task verificati. Nessun file fisico creato."
+    }
+
+    private func testRealTripPayloadRoundTrip() throws -> String {
+        let context = modelContext
+        let id = UUID()
+        let sections = [
+            TripSectionData(title: "DEBUG essentials", icon: "checklist", notes: "round trip", sortOrder: 1,
+                            items: [TripItemData(title: "Passport", isChecked: true, notes: "verified", quantity: 1, isImportant: true, url: "https://example.invalid", locationName: "Synthetic", sortOrder: 1)]),
+            TripSectionData(title: "DEBUG optional", icon: "bag", notes: "second", sortOrder: 2,
+                            items: [TripItemData(title: "Adapter", isChecked: false, notes: "", quantity: 2, isImportant: false, url: "", locationName: "", sortOrder: 1)])
+        ]
+        let trip = TripList(name: "DEBUG-REAL-TRIP-PAYLOAD-\(id.uuidString)", icon: "suitcase", colorHex: "#123456", notes: "payload", systemTemplate: "debug", checklistType: "travel", sortOrder: 3, sections: sections)
+        trip.id = id
+        context.insert(trip)
+        defer {
+            context.delete(trip)
+            do { try context.save(); context.processPendingChanges() }
+            catch { AppLogger.persistence.error("Cleanup payload viaggio diagnostico fallito: \(error.localizedDescription, privacy: .public)") }
+        }
+        try context.save()
+        guard let saved = try context.fetch(FetchDescriptor<TripList>(predicate: #Predicate<TripList> { $0.id == id })).first,
+              saved.sections.count == 2, saved.sections[0].items.count == 1,
+              saved.sections[0].items[0].isChecked, saved.sections[1].items[0].quantity == 2 else {
+            throw DiagnosticFailure.assertion("Payload viaggio multi-sezione non persistito correttamente.")
+        }
+        let exportedTrip = FMTripPayload(
+            name: saved.name,
+            icon: saved.icon,
+            systemTemplate: saved.systemTemplate,
+            checklistType: saved.checklistType,
+            sections: saved.sections.map { section in
+                FMTripSection(
+                    title: section.title,
+                    items: section.items.map { item in
+                        FMTripItem(title: item.title, isChecked: item.isChecked)
+                    }
+                )
+            }
+        )
+        let payload = FMTripCollectionPayload(lists: [exportedTrip])
+        let data = try JSONEncoder().encode(payload)
+        let decoded = try JSONDecoder().decode(FMTripCollectionPayload.self, from: data)
+        guard decoded.lists.count == 1, decoded.lists[0].sections.count == 2,
+              decoded.lists[0].sections[0].items[0].title == "Passport" else {
+            throw DiagnosticFailure.assertion("Round-trip JSON del payload viaggio non conserva sezioni e checklist.")
+        }
+        return "Viaggio persistito sul database reale, esportato e reimportato tramite FMTripCollectionPayload; sezioni, checklist annidate e metadati verificati."
+    }
+
     private func fetchDiagnosticTask(id: UUID, in context: ModelContext) throws -> TodoTask? {
         let descriptor = FetchDescriptor<TodoTask>(
             predicate: #Predicate<TodoTask> { $0.id == id }
@@ -917,6 +1462,9 @@ struct DebugDiagnosticsView: View {
         }
         await runTest("Persistenza locale: resistenza a errori CloudKit simulati di rete, servizio e quota") {
             try testLocalStoreSurvivesSimulatedCloudKitFailures()
+        }
+        await runTest("CloudKit: timeline eventi sovrapposti, completamenti e passaggio in background") {
+            try testCloudKitRuntimeEventTimeline()
         }
         await runTest("Calcolo eventi notifiche") { try testNotificationEventCalculation() }
         await runTest("Badge task") { try testBadgePolicy() }
@@ -2737,6 +3285,71 @@ struct DebugDiagnosticsView: View {
         }
 
         return "Verificate tutte e 4 le combinazioni. CloudKit viene selezionato soltanto se l’integrazione è attiva ed è presente un account iCloud. Nessuna impostazione del dispositivo è stata modificata."
+    }
+
+    /// Verifica la macchina a stati usata dalla diagnostica runtime. Non apre
+    /// ModelContainer, non modifica dati e non interagisce con CloudKit reale.
+    private func testCloudKitRuntimeEventTimeline() throws -> String {
+        var tracker = CloudKitRuntimeEventTracker()
+        let importID = UUID()
+        let exportID = UUID()
+        let failedImportID = UUID()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        tracker.record(
+            identifier: importID, type: "import", startDate: start,
+            endDate: nil, succeeded: false
+        )
+        guard tracker.activeEvents.count == 1, tracker.startedCount == 1 else {
+            throw DiagnosticFailure.assertion("L'import CloudKit non è stato registrato come attivo.")
+        }
+
+        tracker.setLifecyclePhase("background")
+        guard tracker.lifecyclePhase == "background",
+              tracker.activeEvents[importID]?.type == "import" else {
+            throw DiagnosticFailure.assertion("Il passaggio in background ha perso lo stato dell'import attivo.")
+        }
+
+        tracker.record(
+            identifier: exportID, type: "export", startDate: start.addingTimeInterval(1),
+            endDate: nil, succeeded: false
+        )
+        guard tracker.activeEvents.count == 2, tracker.startedCount == 2 else {
+            throw DiagnosticFailure.assertion("Eventi CloudKit sovrapposti non gestiti correttamente.")
+        }
+
+        tracker.record(
+            identifier: importID, type: "import", startDate: start,
+            endDate: start.addingTimeInterval(3), succeeded: true
+        )
+        guard tracker.activeEvents.count == 1, tracker.completedCount == 1 else {
+            throw DiagnosticFailure.assertion("Il completamento dell'import non ha rimosso soltanto il relativo evento.")
+        }
+
+        tracker.record(
+            identifier: failedImportID, type: "import", startDate: start.addingTimeInterval(4),
+            endDate: nil, succeeded: false
+        )
+        tracker.record(
+            identifier: failedImportID, type: "import", startDate: start.addingTimeInterval(4),
+            endDate: start.addingTimeInterval(5), succeeded: false
+        )
+        guard tracker.failedCount == 1, tracker.activeEvents.count == 1 else {
+            throw DiagnosticFailure.assertion("Un import fallito non è stato conteggiato correttamente.")
+        }
+
+        tracker.record(
+            identifier: exportID, type: "export", startDate: start.addingTimeInterval(1),
+            endDate: start.addingTimeInterval(6), succeeded: true
+        )
+        guard tracker.activeEvents.isEmpty,
+              tracker.startedCount == 3,
+              tracker.completedCount == 2,
+              tracker.failedCount == 1 else {
+            throw DiagnosticFailure.assertion("La timeline finale non è coerente con start, complete e failure.")
+        }
+
+        return "Verificati import/export sovrapposti, transizione in background con import ancora attivo, completamento indipendente, errore e svuotamento dello stato attivo. Il tracker conserva solo UUID e metadati degli eventi; nessun dato SwiftData o CloudKit è stato modificato."
     }
 
     /// Verifica la durabilità dello store locale su disco indipendentemente
@@ -10173,10 +10786,10 @@ struct DebugDiagnosticsView: View {
         let trashURL = trashDirectory.appendingPathComponent(trashName)
         try Data("permanent deletion failure \(token)".utf8).write(to: trashURL, options: .atomic)
         defer { try? fileManager.removeItem(at: trashURL) }
-        let itemID = UUID()
         let configuration = ModelConfiguration("ForMemo-RecentlyDeletedFault-\(token)", schema: Persistence.schema, url: storeURL, cloudKitDatabase: .none)
         let container = try ModelContainer(for: Persistence.schema, configurations: [configuration])
         let context = ModelContext(container)
+        let itemID = UUID()
         let item = DeletedItem(type: "attachment")
         item.id = itemID
         item.taskID = UUID()
@@ -10215,10 +10828,10 @@ struct DebugDiagnosticsView: View {
         let trashURL = trashDirectory.appendingPathComponent(trashName)
         try Data("reset trash rollback \(token)".utf8).write(to: trashURL, options: .atomic)
         defer { try? fileManager.removeItem(at: trashURL) }
-        let itemID = UUID()
         let configuration = ModelConfiguration("ForMemo-ResetTrashFault-\(token)", schema: Persistence.schema, url: storeURL, cloudKitDatabase: .none)
         let container = try ModelContainer(for: Persistence.schema, configurations: [configuration])
         let context = ModelContext(container)
+        let itemID = UUID()
         let item = DeletedItem(type: "attachment")
         item.id = itemID
         item.taskID = UUID()

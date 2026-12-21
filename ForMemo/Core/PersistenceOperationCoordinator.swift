@@ -3,6 +3,55 @@ import CoreData
 import SwiftData
 import os
 
+
+#if DEBUG
+/// Diagnostic-only state machine for correlating CloudKit mirroring events
+/// with application lifecycle transitions. It performs no I/O and retains
+/// only currently active event identifiers plus aggregate counters.
+struct CloudKitRuntimeEventTracker {
+    struct ActiveEvent {
+        let type: String
+        let startDate: Date
+    }
+
+    private(set) var activeEvents: [UUID: ActiveEvent] = [:]
+    private(set) var startedCount = 0
+    private(set) var completedCount = 0
+    private(set) var failedCount = 0
+    private(set) var lifecyclePhase = "unknown"
+    private(set) var lastEventAt: Date?
+
+    mutating func setLifecyclePhase(_ phase: String) {
+        lifecyclePhase = phase
+    }
+
+    mutating func record(
+        identifier: UUID,
+        type: String,
+        startDate: Date,
+        endDate: Date?,
+        succeeded: Bool
+    ) {
+        lastEventAt = endDate ?? startDate
+        if endDate != nil {
+            // Count only events whose start was observed in this process. This
+            // also makes repeated terminal notifications idempotent.
+            if activeEvents.removeValue(forKey: identifier) != nil {
+                if succeeded { completedCount += 1 } else { failedCount += 1 }
+            }
+        } else if activeEvents[identifier] == nil {
+            activeEvents[identifier] = ActiveEvent(type: type, startDate: startDate)
+            startedCount += 1
+        }
+    }
+
+    var diagnosticSummary: String {
+        let active = activeEvents.map { "\($0.key.uuidString):\($0.value.type)" }.sorted().joined(separator: ",")
+        return "phase=\(lifecyclePhase) activeCount=\(activeEvents.count) active=[\(active)] started=\(startedCount) completed=\(completedCount) failed=\(failedCount)"
+    }
+}
+#endif
+
 @MainActor
 final class PersistenceOperationCoordinator {
 
