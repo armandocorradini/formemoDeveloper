@@ -98,6 +98,10 @@ struct ForMemoApp: App {
             }
         }
 
+        // Start observing CloudKit before store migration/container creation so
+        // imports already in flight are visible to later reset/restore operations.
+        PersistenceOperationCoordinator.shared.startMonitoring()
+
         // SINGLE LOCAL-FIRST STORE. Keep the existing migration and store-selection flow.
         StoreMigrationManager.prepareMigrationIfNeeded()
         StoreMigrationManager.performMigrationIfNeeded()

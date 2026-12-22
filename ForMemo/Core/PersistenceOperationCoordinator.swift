@@ -95,6 +95,9 @@ final class PersistenceOperationCoordinator {
     private var currentOperation: Operation?
     private var operationStartedAt: Date?
 
+    // Tracks CloudKit events for the lifetime of the app, not only while a
+    // reset/restore/delete operation is running. This prevents begin() from
+    // losing imports or exports that were already active.
     private var activeCloudKitEvents: Set<UUID> = []
     private var exportCompletedAfterStart = false
 
@@ -113,16 +116,24 @@ final class PersistenceOperationCoordinator {
 
     private init() {}
 
+    /// Install the observers before the persistent container starts mirroring.
+    /// The observers do no database work and retain only event identifiers and
+    /// timestamps. Call this once during app initialization.
+    func startMonitoring() {
+        installObservers()
+    }
+
     func begin(_ operation: Operation) throws {
         guard currentOperation == nil else {
             throw CoordinatorError.operationAlreadyRunning
         }
 
+        // Keep activeCloudKitEvents intact: an import/export may have started
+        // before this operation and must remain visible to the settlement check.
         installObservers()
 
         currentOperation = operation
         operationStartedAt = Date()
-        activeCloudKitEvents.removeAll()
         exportCompletedAfterStart = false
         cloudKitFailure = nil
         let now = Date()
@@ -133,7 +144,8 @@ final class PersistenceOperationCoordinator {
     func finish() {
         currentOperation = nil
         operationStartedAt = nil
-        activeCloudKitEvents.removeAll()
+        // Do not clear the app-wide active event set. Monitoring continues
+        // between operations so the next begin() sees events already in flight.
         exportCompletedAfterStart = false
         cloudKitFailure = nil
     }
@@ -189,51 +201,53 @@ final class PersistenceOperationCoordinator {
             throw CoordinatorError.fileSystemNotSettled
         }
 
+        let cloudKitQuietFor = Date().timeIntervalSince(lastCloudKitEventAt)
+        let remoteChangeQuietFor = Date().timeIntervalSince(lastRemoteChangeAt)
+        AppLogger.persistence.error(
+            "Persistence operation \(operation.rawValue) timed out: activeCloudKitEvents=\(self.activeCloudKitEvents.count), exportCompleted=\(self.exportCompletedAfterStart), cloudKitQuietFor=\(String(format: "%.2f", cloudKitQuietFor))s, remoteChangeQuietFor=\(String(format: "%.2f", remoteChangeQuietFor))s"
+        )
         throw CoordinatorError.cloudKitTimeout(operation)
     }
 
     private func installObservers() {
+        if cloudKitObserver == nil {
+            cloudKitObserver = NotificationCenter.default.addObserver(
+                forName: NSPersistentCloudKitContainer.eventChangedNotification,
+                object: nil,
+                queue: .main
+            ) { notification in
+                guard
+                    let event = notification.userInfo?[
+                        NSPersistentCloudKitContainer.eventNotificationUserInfoKey
+                    ] as? NSPersistentCloudKitContainer.Event
+                else {
+                    return
+                }
 
-        guard cloudKitObserver == nil,
-              remoteChangeObserver == nil else {
-            return
-        }
+                let snapshot = CloudKitEventSnapshot(
+                    identifier: event.identifier,
+                    isExport: event.type == .export,
+                    startDate: event.startDate,
+                    endDate: event.endDate,
+                    succeeded: event.succeeded,
+                    errorMessage: event.error?.localizedDescription
+                )
 
-        cloudKitObserver = NotificationCenter.default.addObserver(
-            forName: NSPersistentCloudKitContainer.eventChangedNotification,
-            object: nil,
-            queue: .main
-        ) { notification in
-
-            guard
-                let event = notification.userInfo?[
-                    NSPersistentCloudKitContainer.eventNotificationUserInfoKey
-                ] as? NSPersistentCloudKitContainer.Event
-            else {
-                return
-            }
-
-            let snapshot = CloudKitEventSnapshot(
-                identifier: event.identifier,
-                isExport: event.type == .export,
-                startDate: event.startDate,
-                endDate: event.endDate,
-                succeeded: event.succeeded,
-                errorMessage: event.error?.localizedDescription
-            )
-
-            Task { @MainActor in
-                PersistenceOperationCoordinator.shared.consumeCloudKitEvent(snapshot)
+                Task { @MainActor in
+                    PersistenceOperationCoordinator.shared.consumeCloudKitEvent(snapshot)
+                }
             }
         }
 
-        remoteChangeObserver = NotificationCenter.default.addObserver(
-            forName: .NSPersistentStoreRemoteChange,
-            object: nil,
-            queue: .main
-        ) { _ in
-            Task { @MainActor in
-                PersistenceOperationCoordinator.shared.recordRemoteChange()
+        if remoteChangeObserver == nil {
+            remoteChangeObserver = NotificationCenter.default.addObserver(
+                forName: .NSPersistentStoreRemoteChange,
+                object: nil,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    PersistenceOperationCoordinator.shared.recordRemoteChange()
+                }
             }
         }
     }
@@ -249,6 +263,13 @@ final class PersistenceOperationCoordinator {
     private func consumeCloudKitEvent(
         _ event: CloudKitEventSnapshot
     ) {
+        // Maintain the active set continuously, including when no explicit
+        // persistence operation is running.
+        if event.endDate == nil {
+            activeCloudKitEvents.insert(event.identifier)
+        } else {
+            activeCloudKitEvents.remove(event.identifier)
+        }
 
         guard let operationStartedAt,
               currentOperation != nil else {
@@ -257,45 +278,29 @@ final class PersistenceOperationCoordinator {
 
         lastCloudKitEventAt = Date()
 
-        // Event started during the current operation.
-        if event.startDate >= operationStartedAt {
+        let eventOverlapsOperation =
+            event.startDate >= operationStartedAt ||
+            (event.endDate.map { $0 >= operationStartedAt } ?? false)
 
-            guard let endDate = event.endDate else {
-                activeCloudKitEvents.insert(event.identifier)
-                return
-            }
-
-            activeCloudKitEvents.remove(event.identifier)
-
-            if event.isExport,
-               event.succeeded {
-                exportCompletedAfterStart = true
-            }
-
-            if !event.succeeded {
-                cloudKitFailure =
-                    event.errorMessage
-                    ?? "CloudKit event \(event.identifier) failed."
-            }
-
-            // endDate is intentionally read so the event is treated as
-            // completed only after Core Data reports its end.
-            _ = endDate
+        guard eventOverlapsOperation else {
             return
         }
 
-        // An export that started before the current operation
-        // must never satisfy the reset's export requirement.
-        if let endDate = event.endDate,
-           endDate >= operationStartedAt {
+        // Only an export that began after the local deletion can satisfy the
+        // reset's export requirement. An export already in flight at begin()
+        // must not certify the newly-created deletions.
+        if event.isExport,
+           event.startDate >= operationStartedAt,
+           event.endDate != nil,
+           event.succeeded {
+            exportCompletedAfterStart = true
+        }
 
-            activeCloudKitEvents.remove(event.identifier)
-
-            if !event.succeeded {
-                cloudKitFailure =
-                    event.errorMessage
-                    ?? "CloudKit event \(event.identifier) failed."
-            }
+        if event.endDate != nil,
+           !event.succeeded {
+            cloudKitFailure =
+                event.errorMessage
+                ?? "CloudKit event \(event.identifier) failed."
         }
     }
 

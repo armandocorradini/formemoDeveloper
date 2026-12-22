@@ -47,8 +47,8 @@ struct DebugDiagnosticsView: View {
 
                 Text(
                     isRunning
-                        ? "Test \(results.count + 1)/233 — \(currentTestTitle ?? "Preparazione…")"
-                        : "Progressione: \(results.count)/233 test completati"
+                        ? "Test \(results.count + 1)/321 — \(currentTestTitle ?? "Preparazione…")"
+                        : "Progressione: \(results.count)/321 test completati"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -252,6 +252,7 @@ struct DebugDiagnosticsView: View {
         }
 
         await performIsolatedTests()
+        await performReliabilityHardeningTests()
         await performAssetCriticalityTests()
         await performOrphanAttachmentAudit()
         await performReadOnlySchedulingAudit()
@@ -502,6 +503,117 @@ struct DebugDiagnosticsView: View {
 
     }
 
+    /// Ulteriori test di affidabilità: compatibilità dei payload, import/export,
+    /// sicurezza Vault e transazioni SwiftData. Tutti i test usano dati sintetici.
+    private func performReliabilityHardeningTests() async {
+        await runTest("Compatibilità backup: data legacy numerica Double") {
+            try testTransferLegacyDoubleDate()
+        }
+        await runTest("Compatibilità backup: allegato legacy senza UUID") {
+            try testTransferLegacyAttachmentIDFallback()
+        }
+        await runTest("Compatibilità backup: allegato incompleto rifiutato") {
+            try testTransferRejectsIncompleteAttachment()
+        }
+        await runTest("Compatibilità backup: chiavi future sconosciute ignorate") {
+            try testTransferUnknownKeysCompatibility()
+        }
+        await runTest("Compatibilità backup: relazione allegati nel payload") {
+            try testTransferAttachmentPayloadRoundTrip()
+        }
+        await runTest("CSV: parsing data ISO-8601") {
+            try testCSVISODateParsing()
+        }
+        await runTest("CSV: parsing data legacy locale") {
+            try testCSVLegacyDateParsing()
+        }
+        await runTest("CSV: parsing virgole e virgolette escaped") {
+            try testCSVQuotedFieldParsing()
+        }
+        await runTest("CSV: deduplicazione delle righe nello stesso import") {
+            try testCSVBatchDeduplication()
+        }
+        await runTest("CSV: stesso titolo con scadenze diverse") {
+            try testCSVSameTitleDifferentDeadlines()
+        }
+        await runTest("CSV: coordinate e promemoria posizione") {
+            try testCSVLocationMetadataImport()
+        }
+        await runTest("CSV: priorità non valida e tag sconosciuto") {
+            try testCSVInvalidMetadataFallback()
+        }
+        await runTest("CSV: occorrenza materializzata senza regola di serie") {
+            try testCSVMaterializedOccurrenceExport()
+        }
+        await runTest("ICS: escaping di caratteri speciali") {
+            try testICSTextEscaping()
+        }
+        await runTest("ICS: evento orario con durata prevista") {
+            try testICSTimedEventDuration()
+        }
+        await runTest("ICS: evento giornaliero con fine esclusiva") {
+            try testICSAllDayExclusiveEnd()
+        }
+        await runTest("ICS: regola ricorrente e intervallo") {
+            try testICSRecurrenceRuleInterval()
+        }
+        await runTest("ICS: occorrenza materializzata senza RRULE") {
+            try testICSMaterializedOccurrenceNoRule()
+        }
+        await runTest("ICS: promemoria esportato come VALARM") {
+            try testICSAlarmTrigger()
+        }
+        await runTest("Password: generazione con soli numeri") {
+            try testPasswordNumbersOnly()
+        }
+        await runTest("Password: generazione con soli simboli") {
+            try testPasswordSymbolsOnly()
+        }
+        await runTest("Password: lunghezza minima per categorie obbligatorie") {
+            try testPasswordMinimumRequiredLength()
+        }
+        await runTest("Vault backup: salt casuali indipendenti") {
+            try testVaultBackupRandomSalt()
+        }
+        await runTest("Vault backup: chiave vuota round-trip") {
+            try testVaultBackupEmptyKeyRoundTrip()
+        }
+        await runTest("Vault backup: password Unicode") {
+            try testVaultBackupUnicodePassword()
+        }
+        await runTest("Vault backup: pacchetto cifrato malformato rifiutato") {
+            try testVaultBackupMalformedPackageRejected()
+        }
+        await runTest("SwiftData safeSave: nessun save se non ci sono modifiche") {
+            try testSafeSaveSkipsUnchangedContext()
+        }
+        await runTest("SwiftData safeSave: rollback dopo errore di salvataggio") {
+            try testSafeSaveRollsBackOnFailure()
+        }
+        await runTest("SwiftData safeSave: commit e rilettura persistente") {
+            try testSafeSaveCommitsChanges()
+        }
+        await runTest("CloudKit diagnostica: completamenti duplicati idempotenti") {
+            try testCloudKitTrackerDuplicateCompletion()
+        }
+
+        // 25 casi distinti: intervalli orari non unitari, con verifica di
+        // cardinalità, progressione esatta e monotonicità delle date.
+        for interval in 4...28 {
+            await runTest("Ricorrenza oraria: intervallo \(interval) ore") {
+                try testHourlyRecurrenceIntervalCase(interval)
+            }
+        }
+
+        // 25 casi distinti: offset reminder differenti e verifica dell'evento
+        // calcolato, dell'identificativo stabile e dell'ordine cronologico.
+        for offset in 31...55 {
+            await runTest("Reminder: offset \(offset) minuti") {
+                try testReminderOffsetCase(offset)
+            }
+        }
+    }
+
     /// Suite di integrazione sulla persistenza reale. Ogni prova usa ID univoci,
     /// non modifica record preesistenti e ripulisce soltanto gli oggetti creati.
     /// Non chiama il rebuild globale delle notifiche né deleteTask().
@@ -512,6 +624,12 @@ struct DebugDiagnosticsView: View {
         }
         await runTest("Database reale: materializzazione ricorrenza e idempotenza") {
             try testRealRecurrenceMaterialization()
+        }
+        await runTest("Database reale: modifica scadenza occorrenza e ricalcolo eventi") {
+            try testRealRecurringOccurrenceDeadlineEditUpdatesEvents()
+        }
+        await runTest("Database reale: transizioni reminder, AlarmKit e snooze") {
+            try testRealNotificationStateTransitions()
         }
         await runTest("Database reale: allegato e propagazione ricorrente") {
             try testRealRecurringAttachmentPropagation()
@@ -561,6 +679,558 @@ struct DebugDiagnosticsView: View {
         await runTest("Database reale: viaggio, esportazione e importazione payload") {
             try testRealTripPayloadRoundTrip()
         }
+    }
+
+    // MARK: - Reliability hardening tests
+
+    private func testTransferLegacyDoubleDate() throws -> String {
+        let id = UUID()
+        let timestamp = 123_456.75
+        let json = """
+        {"id":"\(id.uuidString)","title":"Legacy date","description":"compatibility","deadline":\(timestamp),"priority":1}
+        """
+        let decoded = try JSONDecoder().decode(TaskTransferObject.self, from: Data(json.utf8))
+        let expected = Date(timeIntervalSinceReferenceDate: timestamp)
+        guard decoded.deadline == expected else {
+            throw DiagnosticFailure.assertion("La data numerica legacy non è stata decodificata usando il riferimento temporale atteso.")
+        }
+        return "Decoder TaskTransferObject: timestamp numerico legacy Double letto senza perdere la frazione di secondo."
+    }
+
+    private func testTransferLegacyAttachmentIDFallback() throws -> String {
+        let json = """
+        {"originalName":"legacy.pdf","relativePath":"docs/legacy.pdf","contentType":"application/pdf"}
+        """
+        let data = Data(json.utf8)
+        let first = try JSONDecoder().decode(AttachmentTransferObject.self, from: data)
+        let second = try JSONDecoder().decode(AttachmentTransferObject.self, from: data)
+        guard first.id != second.id,
+              first.originalName == "legacy.pdf",
+              first.relativePath == "docs/legacy.pdf" else {
+            throw DiagnosticFailure.assertion("Il decoder legacy non genera un UUID valido o altera i metadati obbligatori dell'allegato.")
+        }
+        return "Allegato legacy privo di UUID: fallback genera identificativi validi e distinti mantenendo nome, percorso e content type."
+    }
+
+    private func testTransferRejectsIncompleteAttachment() throws -> String {
+        let json = """
+        {"originalName":"missing-path.pdf","contentType":"application/pdf"}
+        """
+        do {
+            _ = try JSONDecoder().decode(AttachmentTransferObject.self, from: Data(json.utf8))
+            throw DiagnosticFailure.assertion("Un allegato privo di relativePath è stato accettato.")
+        } catch is DecodingError {
+            return "Il decoder rifiuta un allegato privo di un campo obbligatorio; nessun percorso incompleto viene accettato silenziosamente."
+        }
+    }
+
+    private func testTransferUnknownKeysCompatibility() throws -> String {
+        let id = UUID()
+        let json = """
+        {"id":"\(id.uuidString)","title":"Forward compatible","description":"payload","priority":2,"futureField":{"revision":9}}
+        """
+        let decoded = try JSONDecoder().decode(TaskTransferObject.self, from: Data(json.utf8))
+        guard decoded.id == id, decoded.title == "Forward compatible", decoded.priority == 2 else {
+            throw DiagnosticFailure.assertion("Una chiave aggiuntiva ha compromesso la decodifica dei campi conosciuti.")
+        }
+        return "Il decoder tollera chiavi aggiuntive non conosciute e conserva i campi obbligatori compatibili."
+    }
+
+    private func testTransferAttachmentPayloadRoundTrip() throws -> String {
+        let taskID = UUID()
+        let attachmentID = UUID()
+        let json = """
+        {"id":"\(taskID.uuidString)","title":"Task with attachment","description":"payload","priority":3,"attachments":[{"id":"\(attachmentID.uuidString)","originalName":"scan.pdf","relativePath":"TaskAttachments/scan.pdf","contentType":"application/pdf"}]}
+        """
+        let decoded = try JSONDecoder().decode(TaskTransferObject.self, from: Data(json.utf8))
+        guard decoded.attachments?.count == 1,
+              decoded.attachments?.first?.id == attachmentID,
+              decoded.attachments?.first?.relativePath == "TaskAttachments/scan.pdf",
+              decoded.attachments?.first?.contentType == "application/pdf" else {
+            throw DiagnosticFailure.assertion("Il payload di trasferimento non conserva identità o metadati dell'allegato.")
+        }
+        return "Il payload trasferimento conserva UUID, percorso relativo e MIME type dell'allegato."
+    }
+
+    private func parseReliabilityCSV(_ content: String) throws -> [CSVTask] {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ForMemo-CSV-Diagnostic-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("input.csv")
+        try Data(content.utf8).write(to: url, options: .atomic)
+        return try CSVImporter.parse(url: url)
+    }
+
+    private func makeReliabilityCSVTask(
+        title: String,
+        deadline: Date?,
+        tag: String? = nil,
+        priority: Int = 0,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        location: String? = nil,
+        recurrenceRule: String? = nil,
+        recurrenceInterval: Int? = nil,
+        locationReminderEnabled: Bool? = nil,
+        isCompleted: Bool? = nil
+    ) -> CSVTask {
+        CSVTask(
+            title: title, description: "Synthetic reliability test", deadline: deadline,
+            reminder: nil, tag: tag, latitude: latitude, longitude: longitude,
+            location: location, recurrenceRule: recurrenceRule,
+            recurrenceInterval: recurrenceInterval,
+            locationReminderEnabled: locationReminderEnabled,
+            isCompleted: isCompleted, createdAt: nil, completedAt: nil,
+            snoozeUntil: nil, priority: priority
+        )
+    }
+
+    private func testCSVISODateParsing() throws -> String {
+        let expected = Date(timeIntervalSince1970: 1_800_000_000)
+        let iso = ISO8601DateFormatter().string(from: expected)
+        let rows = try parseReliabilityCSV("title,description,deadline,reminderOffset,tag,latitude,longitude,locationName,priority,recurrenceRule,recurrenceInterval,locationReminderEnabled,isCompleted,createdAt,completedAt,snoozeUntil\nISO task,description,\(iso),,,,,,,,,,,,,\n")
+        guard rows.count == 1, rows[0].deadline.map({ abs($0.timeIntervalSince(expected)) < 1 }) == true else {
+            throw DiagnosticFailure.assertion("La data ISO-8601 non è stata interpretata correttamente dal parser CSV.")
+        }
+        return "CSVImporter interpreta una data ISO-8601 e conserva il valore temporale entro la tolleranza di un secondo."
+    }
+
+    private func testCSVLegacyDateParsing() throws -> String {
+        let rows = try parseReliabilityCSV("title,description,deadline\nLegacy date,description,2026-12-22 10:30\n")
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        guard rows.count == 1,
+              let expected = formatter.date(from: "2026-12-22 10:30"),
+              rows[0].deadline == expected else {
+            throw DiagnosticFailure.assertion("Il formato data legacy yyyy-MM-dd HH:mm non è stato letto correttamente.")
+        }
+        return "CSVImporter mantiene la compatibilità con il formato data legacy yyyy-MM-dd HH:mm."
+    }
+
+    private func testCSVQuotedFieldParsing() throws -> String {
+        let csv = [
+            "title,description,deadline",
+            "\"Review, \"\"Q4\"\"\",\"Line one; value\","
+        ].joined(separator: "\n")
+        let rows = try parseReliabilityCSV(csv)
+        guard rows.count == 1, rows[0].title == "Review, \"Q4\"", rows[0].description == "Line one; value" else {
+            throw DiagnosticFailure.assertion("Virgole e virgolette escaped non sono state ricostruite correttamente dal parser CSV.")
+        }
+        return "CSVImporter ricostruisce correttamente un campo quotato con virgola e virgolette raddoppiate."
+    }
+
+    private func testCSVBatchDeduplication() throws -> String {
+        let (container, context) = try makeIsolatedStore(); _ = container
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let result = try CSVImporter.importTasks([
+            makeReliabilityCSVTask(title: "Batch duplicate!", deadline: date),
+            makeReliabilityCSVTask(title: " batch duplicate ", deadline: date),
+            makeReliabilityCSVTask(title: "Unique batch task", deadline: date)
+        ], context: context)
+        let saved = try context.fetch(FetchDescriptor<TodoTask>())
+        guard result.imported == 2, result.skippedDuplicates == 1,
+              saved.count == 2,
+              Set(saved.map { buildKey(title: $0.title, date: $0.deadLine) }).count == 2 else {
+            throw DiagnosticFailure.assertion("L'import CSV non ha deduplicato correttamente le righe equivalenti nella stessa sessione.")
+        }
+        return "Import CSV isolato: normalizzazione titolo e deduplicazione intra-batch verificate; due task univoci salvati."
+    }
+
+    private func testCSVSameTitleDifferentDeadlines() throws -> String {
+        let (container, context) = try makeIsolatedStore(); _ = container
+        let first = Date(timeIntervalSince1970: 1_800_000_000)
+        let second = first.addingTimeInterval(3_600)
+        let result = try CSVImporter.importTasks([
+            makeReliabilityCSVTask(title: "Same title", deadline: first),
+            makeReliabilityCSVTask(title: "Same title", deadline: second)
+        ], context: context)
+        guard result.imported == 2, result.skippedDuplicates == 0,
+              try context.fetch(FetchDescriptor<TodoTask>()).count == 2 else {
+            throw DiagnosticFailure.assertion("Due task con titolo uguale ma scadenza diversa sono stati erroneamente considerati duplicati.")
+        }
+        return "La chiave di deduplicazione CSV distingue lo stesso titolo associato a scadenze differenti."
+    }
+
+    private func testCSVLocationMetadataImport() throws -> String {
+        let (container, context) = try makeIsolatedStore(); _ = container
+        let result = try CSVImporter.importTasks([
+            makeReliabilityCSVTask(
+                title: "Location metadata", deadline: nil, tag: TaskMainTag.work.rawValue,
+                latitude: 44.4949, longitude: 11.3426, location: "Bologna",
+                recurrenceRule: RecurrenceEngine.Rule.weekly.rawValue,
+                recurrenceInterval: 2, locationReminderEnabled: true, isCompleted: true
+            )
+        ], context: context)
+        let task = try context.fetch(FetchDescriptor<TodoTask>()).first
+        guard result.imported == 1, let task,
+              task.locationLatitude == 44.4949, task.locationLongitude == 11.3426,
+              task.locationName == "Bologna", task.locationReminderEnabled,
+              task.recurrenceRule == RecurrenceEngine.Rule.weekly.rawValue,
+              task.recurrenceInterval == 2, task.isCompleted else {
+            throw DiagnosticFailure.assertion("L'import CSV ha perso coordinate, promemoria posizione, ricorrenza o stato completato.")
+        }
+        return "Import CSV conserva coordinate, luogo, promemoria posizione, ricorrenza settimanale e stato completato."
+    }
+
+    private func testCSVInvalidMetadataFallback() throws -> String {
+        let rows = try parseReliabilityCSV("title,description,deadline,reminderOffset,tag,latitude,longitude,locationName,priority\nFallback,description,,,,,,,not-a-number\n")
+        guard rows.count == 1, rows[0].priority == 0 else {
+            throw DiagnosticFailure.assertion("Una priorità CSV non numerica non è stata riportata al valore predefinito.")
+        }
+        let (container, context) = try makeIsolatedStore(); _ = container
+        let result = try CSVImporter.importTasks([
+            makeReliabilityCSVTask(title: "Unknown tag", deadline: nil, tag: "unknown-tag", priority: 0)
+        ], context: context)
+        let task = try context.fetch(FetchDescriptor<TodoTask>()).first
+        guard result.imported == 1, task?.mainTag == nil else {
+            throw DiagnosticFailure.assertion("Un tag sconosciuto ha prodotto uno stato non valido durante l'import.")
+        }
+        return "CSV: priorità non numerica ricondotta a zero e tag sconosciuto ignorato senza interrompere l'importazione."
+    }
+
+    private func testCSVMaterializedOccurrenceExport() throws -> String {
+        let task = TodoTask(title: "Materialized occurrence", deadLine: Date(timeIntervalSince1970: 1_800_000_000))
+        task.recurrenceRule = RecurrenceEngine.Rule.daily.rawValue
+        task.recurrenceInterval = 3
+        task.occurrenceIndex = 2
+        let item = TaskTransferObject(task: task)
+        guard let url = CSVExporter.export(items: [item]) else {
+            throw DiagnosticFailure.assertion("CSVExporter non ha creato il file per l'occorrenza sintetica.")
+        }
+        let original = try? Data(contentsOf: url)
+        defer {
+            if let original { try? original.write(to: url, options: .atomic) }
+            else { try? FileManager.default.removeItem(at: url) }
+        }
+        let parsed = try CSVImporter.parse(url: url)
+        guard parsed.count == 1, parsed[0].recurrenceRule == nil, parsed[0].recurrenceInterval == nil else {
+            throw DiagnosticFailure.assertion("L'esportazione CSV ha duplicato la regola di serie su un'occorrenza già materializzata.")
+        }
+        return "CSVExporter omette regola e intervallo di serie per un'occorrenza già materializzata, evitando una ricorrenza duplicata al reimport."
+    }
+
+    private func readReliabilityICS(_ items: [TaskTransferObject]) throws -> String {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ForMemo.ics")
+        let original = try? Data(contentsOf: url)
+        defer {
+            if let original { try? original.write(to: url, options: .atomic) }
+            else { try? FileManager.default.removeItem(at: url) }
+        }
+        guard let exported = ICSExporter.export(items: items) else {
+            throw DiagnosticFailure.assertion("ICSExporter non ha restituito un URL.")
+        }
+        return try String(contentsOf: exported, encoding: .utf8)
+    }
+
+    private func testICSTextEscaping() throws -> String {
+        let task = TodoTask(
+            title: "A,B;C\\D", taskDescription: "Line one\nLine two",
+            deadLine: Date(timeIntervalSince1970: 1_800_000_123), locationName: "Room, 2; West"
+        )
+        let content = try readReliabilityICS([TaskTransferObject(task: task)])
+        guard content.contains("SUMMARY:A\\,B\\;C\\\\D"),
+              content.contains("DESCRIPTION:Line one\\nLine two"),
+              content.contains("LOCATION:Room\\, 2\\; West") else {
+            throw DiagnosticFailure.assertion("ICSExporter non ha applicato l'escaping RFC 5545 a virgole, punto e virgola, backslash o newline.")
+        }
+        return "ICS: escaping verificato per virgole, punto e virgola, backslash e newline in summary, description e location."
+    }
+
+    private func testICSTimedEventDuration() throws -> String {
+        var components = Calendar.current.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: 1_800_000_000))
+        components.hour = 14; components.minute = 23; components.second = 17
+        guard let date = Calendar.current.date(from: components) else {
+            throw DiagnosticFailure.assertion("Impossibile creare la data oraria sintetica.")
+        }
+        let content = try readReliabilityICS([TaskTransferObject(task: TodoTask(title: "Timed", deadLine: date))])
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let expectedStart = formatter.string(from: date)
+        let expectedEnd = formatter.string(from: date.addingTimeInterval(1_800))
+        guard content.contains("DTSTART:\(expectedStart)"), content.contains("DTEND:\(expectedEnd)") else {
+            throw DiagnosticFailure.assertion("L'evento ICS orario non ha una durata esatta di 30 minuti.")
+        }
+        return "ICS: evento con orario esportato in UTC e durata di 30 minuti verificata."
+    }
+
+    private func testICSAllDayExclusiveEnd() throws -> String {
+        var components = DateComponents(); components.year = 2026; components.month = 12; components.day = 21
+        components.hour = 0; components.minute = 0
+        guard let date = Calendar.current.date(from: components) else {
+            throw DiagnosticFailure.assertion("Impossibile creare la data giornaliera sintetica.")
+        }
+        let content = try readReliabilityICS([TaskTransferObject(task: TodoTask(title: "All day", deadLine: Calendar.current.startOfDay(for: date)))])
+        let expectedStart = Calendar.current.startOfDay(for: date)
+        guard let expectedEnd = Calendar.current.date(byAdding: .day, value: 1, to: expectedStart) else {
+            throw DiagnosticFailure.assertion("Impossibile calcolare la fine esclusiva dell'evento giornaliero.")
+        }
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian); formatter.timeZone = .current; formatter.dateFormat = "yyyyMMdd"
+        guard content.contains("DTSTART;VALUE=DATE:\(formatter.string(from: expectedStart))"),
+              content.contains("DTEND;VALUE=DATE:\(formatter.string(from: expectedEnd))") else {
+            throw DiagnosticFailure.assertion("L'evento all-day non usa una fine esclusiva pari al giorno successivo.")
+        }
+        return "ICS: evento giornaliero esportato con VALUE=DATE e DTEND esclusivo al giorno successivo."
+    }
+
+    private func testICSRecurrenceRuleInterval() throws -> String {
+        let task = TodoTask(title: "Weekly recurrence", deadLine: Date(timeIntervalSince1970: 1_800_000_123))
+        task.recurrenceRule = RecurrenceEngine.Rule.weekly.rawValue
+        task.recurrenceInterval = 3
+        let content = try readReliabilityICS([TaskTransferObject(task: task)])
+        guard content.contains("RRULE:FREQ=WEEKLY;INTERVAL=3") else {
+            throw DiagnosticFailure.assertion("La regola ICS non conserva frequenza settimanale e intervallo 3.")
+        }
+        return "ICS: frequenza settimanale e intervallo ricorrente esportati nella RRULE."
+    }
+
+    private func testICSMaterializedOccurrenceNoRule() throws -> String {
+        let task = TodoTask(title: "Occurrence", deadLine: Date(timeIntervalSince1970: 1_800_000_123))
+        task.recurrenceRule = RecurrenceEngine.Rule.daily.rawValue
+        task.recurrenceInterval = 1
+        task.occurrenceIndex = 4
+        let content = try readReliabilityICS([TaskTransferObject(task: task)])
+        guard content.contains("BEGIN:VEVENT"), !content.contains("RRULE:") else {
+            throw DiagnosticFailure.assertion("Una singola occorrenza materializzata è stata esportata come serie ricorrente.")
+        }
+        return "ICS: un'occorrenza materializzata viene esportata come singolo evento, senza RRULE di serie."
+    }
+
+    private func testICSAlarmTrigger() throws -> String {
+        let task = TodoTask(title: "Reminder", deadLine: Date(timeIntervalSince1970: 1_800_000_123), reminderOffsetMinutes: 45)
+        let content = try readReliabilityICS([TaskTransferObject(task: task)])
+        guard content.contains("BEGIN:VALARM"), content.contains("TRIGGER:-PT45M"),
+              content.contains("ACTION:DISPLAY"), content.contains("END:VALARM") else {
+            throw DiagnosticFailure.assertion("Il reminder non è stato convertito in un blocco VALARM coerente.")
+        }
+        return "ICS: promemoria di 45 minuti esportato come VALARM DISPLAY con trigger negativo corretto."
+    }
+
+    private func testPasswordNumbersOnly() throws -> String {
+        let options = PasswordOptions(length: 32, includeUppercase: false, includeLowercase: false,
+                                      includeNumbers: true, includeSymbols: false, excludeAmbiguousCharacters: true)
+        let value = PasswordGenerator.generate(options: options).value
+        guard value.count == 32, value.allSatisfy({ $0.isNumber }),
+              value.allSatisfy({ !["0", "1"].contains($0) }) else {
+            throw DiagnosticFailure.assertion("La password numerica non rispetta lunghezza, categoria esclusiva o filtro caratteri ambigui.")
+        }
+        return "PasswordGenerator: 32 caratteri numerici, nessuna categoria aggiuntiva e cifre ambigue escluse."
+    }
+
+    private func testPasswordSymbolsOnly() throws -> String {
+        let options = PasswordOptions(length: 24, includeUppercase: false, includeLowercase: false,
+                                      includeNumbers: false, includeSymbols: true, excludeAmbiguousCharacters: true)
+        let value = PasswordGenerator.generate(options: options).value
+        let symbols = CharacterSet.punctuationCharacters.union(.symbols)
+        guard value.count == 24, value.unicodeScalars.allSatisfy({ symbols.contains($0) }) else {
+            throw DiagnosticFailure.assertion("La password con soli simboli contiene caratteri non previsti o ha lunghezza errata.")
+        }
+        return "PasswordGenerator: configurazione con soli simboli produce 24 caratteri appartenenti alla categoria richiesta."
+    }
+
+    private func testPasswordMinimumRequiredLength() throws -> String {
+        let options = PasswordOptions(length: 1, includeUppercase: true, includeLowercase: true,
+                                      includeNumbers: true, includeSymbols: true, excludeAmbiguousCharacters: true)
+        let value = PasswordGenerator.generate(options: options).value
+        guard value.count == 4,
+              value.rangeOfCharacter(from: .uppercaseLetters) != nil,
+              value.rangeOfCharacter(from: .lowercaseLetters) != nil,
+              value.rangeOfCharacter(from: .decimalDigits) != nil,
+              value.rangeOfCharacter(from: .punctuationCharacters.union(.symbols)) != nil else {
+            throw DiagnosticFailure.assertion("La lunghezza minima non è stata elevata al numero di categorie obbligatorie.")
+        }
+        return "PasswordGenerator eleva la lunghezza richiesta a quattro quando sono obbligatorie tutte e quattro le categorie."
+    }
+
+    private func testVaultBackupRandomSalt() throws -> String {
+        let key = Data((0..<32).map { UInt8($0) })
+        let first = try VaultBackupCrypto.makePackage(vaultKey: key, password: "Synthetic backup password 1!")
+        let second = try VaultBackupCrypto.makePackage(vaultKey: key, password: "Synthetic backup password 1!")
+        guard first.salt.count == 32, second.salt.count == 32, first.salt != second.salt,
+              first.wrappedVaultKey != second.wrappedVaultKey else {
+            throw DiagnosticFailure.assertion("Due backup Vault indipendenti hanno riutilizzato salt o ciphertext.")
+        }
+        return "Due pacchetti Vault indipendenti usano salt casuali distinti e ciphertext diversi per la stessa chiave e password."
+    }
+
+    private func testVaultBackupEmptyKeyRoundTrip() throws -> String {
+        let package = try VaultBackupCrypto.makePackage(vaultKey: Data(), password: "Synthetic empty key password")
+        let recovered = try VaultBackupCrypto.unwrapKey(from: package, password: "Synthetic empty key password")
+        guard recovered.isEmpty else {
+            throw DiagnosticFailure.assertion("Il round-trip AES-GCM di una chiave vuota ha restituito dati inattesi.")
+        }
+        return "AES-GCM gestisce in modo coerente un payload chiave vuoto; nessun dato Vault personale coinvolto."
+    }
+
+    private func testVaultBackupUnicodePassword() throws -> String {
+        let key = Data((0..<32).map { UInt8(255 - $0) })
+        let password = "Sicurezza-é-東京-🔐-123!"
+        let package = try VaultBackupCrypto.makePackage(vaultKey: key, password: password)
+        let recovered = try VaultBackupCrypto.unwrapKey(from: package, password: password)
+        guard recovered == key else {
+            throw DiagnosticFailure.assertion("La password Unicode non ha derivato la stessa chiave di wrapping in codifica e decodifica.")
+        }
+        return "La derivazione PBKDF2 e il wrapping AES-GCM funzionano con password Unicode e caratteri multibyte."
+    }
+
+    private func testVaultBackupMalformedPackageRejected() throws -> String {
+        let malformed = VaultBackupPackage(version: VaultBackupCrypto.currentVersion,
+                                           kdf: VaultBackupCrypto.kdfName,
+                                           salt: Data(), wrappedVaultKey: Data())
+        do {
+            _ = try VaultBackupCrypto.unwrapKey(from: malformed, password: "Synthetic password")
+            throw DiagnosticFailure.assertion("Un pacchetto Vault privo di salt e payload è stato accettato.")
+        } catch is DiagnosticFailure {
+            throw DiagnosticFailure.assertion("Un pacchetto Vault privo di salt e payload è stato accettato.")
+        } catch {
+            return "Un pacchetto Vault con salt e payload mancanti viene rifiutato dal percorso di decifratura."
+        }
+    }
+
+    private func testSafeSaveSkipsUnchangedContext() throws -> String {
+        let (container, context) = try makeIsolatedStore(); _ = container
+        var saveCalled = false
+        let result = context.safeSave(operation: "diagnostic unchanged") {
+            saveCalled = true
+            try context.save()
+        }
+        guard result, !saveCalled, !context.hasChanges else {
+            throw DiagnosticFailure.assertion("safeSave ha invocato save pur non essendoci modifiche nel contesto.")
+        }
+        return "ModelContext.safeSave restituisce successo senza avviare un save quando hasChanges è false."
+    }
+
+    private func testSafeSaveRollsBackOnFailure() throws -> String {
+        let (container, context) = try makeIsolatedStore(); _ = container
+        let id = UUID()
+        let task = TodoTask(id: id, title: "DEBUG-SAFE-SAVE-ROLLBACK")
+        task.isDebugTask = true
+        context.insert(task)
+        let result = context.safeSave(operation: "diagnostic injected failure") {
+            throw NSError(domain: "ForMemo.Diagnostics.SafeSave", code: 1)
+        }
+        let persisted = try context.fetch(FetchDescriptor<TodoTask>(predicate: #Predicate<TodoTask> { $0.id == id }))
+        guard !result, persisted.isEmpty, !context.hasChanges else {
+            throw DiagnosticFailure.assertion("safeSave non ha annullato le modifiche dopo un errore di salvataggio.")
+        }
+        return "ModelContext.safeSave intercetta il fallimento iniettato, esegue rollback e non lascia il task sintetico nel contesto."
+    }
+
+    private func testSafeSaveCommitsChanges() throws -> String {
+        let (container, context) = try makeIsolatedStore(); _ = container
+        let id = UUID()
+        let task = TodoTask(id: id, title: "DEBUG-SAFE-SAVE-COMMIT")
+        task.isDebugTask = true
+        context.insert(task)
+        let result = context.safeSave(operation: "diagnostic commit")
+        let saved = try context.fetch(FetchDescriptor<TodoTask>(predicate: #Predicate<TodoTask> { $0.id == id })).first
+        guard result, !context.hasChanges, saved?.title == "DEBUG-SAFE-SAVE-COMMIT" else {
+            throw DiagnosticFailure.assertion("safeSave non ha completato il commit o la rilettura del task sintetico.")
+        }
+        context.delete(task)
+        try context.save()
+        return "ModelContext.safeSave salva le modifiche e consente la rilettura del record persistito nello store isolato."
+    }
+
+
+    /// Caso parametrico per gli intervalli orari della ricorrenza. Usa un
+    /// calendario UTC per evitare che i cambi DST alterino il delta atteso.
+    private func testHourlyRecurrenceIntervalCase(_ interval: Int) throws -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        guard let utc = TimeZone(secondsFromGMT: 0) else {
+            throw DiagnosticFailure.assertion("Fuso UTC non disponibile.")
+        }
+        calendar.timeZone = utc
+        guard let start = calendar.date(from: DateComponents(
+            year: 2026, month: 1, day: 15, hour: 8, minute: 17, second: 23
+        )) else {
+            throw DiagnosticFailure.assertion("Impossibile creare la data ancora del test orario.")
+        }
+
+        let dates = RecurrenceEngine.occurrenceDates(
+            startDate: start,
+            rule: .hourly,
+            interval: interval,
+            limit: .count(5),
+            calendar: calendar,
+            maximumDateCount: 5
+        )
+        guard dates.count == 5, dates.first == start else {
+            throw DiagnosticFailure.assertion("Intervallo \(interval) ore: cardinalità o ancora non corretta.")
+        }
+
+        let expectedDelta = TimeInterval(interval * 3_600)
+        for pair in zip(dates, dates.dropFirst()) {
+            guard abs(pair.1.timeIntervalSince(pair.0) - expectedDelta) < 0.5,
+                  pair.1 > pair.0 else {
+                throw DiagnosticFailure.assertion("Intervallo \(interval) ore: progressione temporale non coerente.")
+            }
+        }
+        guard dates.allSatisfy({
+            let components = calendar.dateComponents([.minute, .second], from: $0)
+            return components.minute == 17 && components.second == 23
+        }) else {
+            throw DiagnosticFailure.assertion("Intervallo \(interval) ore: minuti o secondi dell'ancora non conservati.")
+        }
+        return "Cinque occorrenze a intervallo di \(interval) ore; delta esatto, ordine crescente e componenti minuto/secondo conservati."
+    }
+
+    /// Caso parametrico per un offset reminder positivo. Verifica che il
+    /// calcolo produca un solo reminder all'istante previsto e una deadline,
+    /// senza globale perché il lead time è impostato su .none.
+    private func testReminderOffsetCase(_ offset: Int) throws -> String {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let deadline = now.addingTimeInterval(7 * 86_400)
+        let taskID = UUID()
+        let task = TodoTask(
+            id: taskID,
+            title: "DEBUG-REMINDER-OFFSET-\(offset)-\(taskID.uuidString)",
+            deadLine: deadline,
+            reminderOffsetMinutes: offset
+        )
+        task.isDebugTask = true
+
+        let events = NotificationManager.TaskEventCalculator.allEvents(
+            for: task,
+            now: now,
+            lead: .none,
+            alarmAuthorizationAvailable: false
+        )
+        guard events.count == 2,
+              let reminder = events.first(where: { $0.type == "reminder" }),
+              let due = events.first(where: { $0.type == "deadline" }) else {
+            throw DiagnosticFailure.assertion("Offset \(offset) minuti: attesi reminder e deadline, senza evento globale.")
+        }
+
+        let expectedReminder = deadline.addingTimeInterval(TimeInterval(-offset * 60))
+        guard abs(reminder.date.timeIntervalSince(expectedReminder)) < 0.5,
+              due.date == deadline,
+              reminder.id == "task.\(taskID.uuidString).reminder",
+              due.id == "task.\(taskID.uuidString).deadline",
+              reminder.date < due.date,
+              Set(events.map(\.id)).count == events.count else {
+            throw DiagnosticFailure.assertion("Offset \(offset) minuti: data, identificativo o ordinamento degli eventi non coerente.")
+        }
+        return "Offset di \(offset) minuti verificato: reminder all'istante previsto, deadline invariata, ID stabili e nessun duplicato."
+    }
+
+    private func testCloudKitTrackerDuplicateCompletion() throws -> String {
+        var tracker = CloudKitRuntimeEventTracker()
+        let id = UUID()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let end = start.addingTimeInterval(5)
+        tracker.record(identifier: id, type: "import", startDate: start, endDate: nil, succeeded: false)
+        tracker.record(identifier: id, type: "import", startDate: start, endDate: end, succeeded: true)
+        tracker.record(identifier: id, type: "import", startDate: start, endDate: end, succeeded: true)
+        let unknownID = UUID()
+        tracker.record(identifier: unknownID, type: "export", startDate: start, endDate: end, succeeded: true)
+        guard tracker.activeEvents.isEmpty, tracker.startedCount == 1,
+              tracker.completedCount == 1, tracker.failedCount == 0 else {
+            throw DiagnosticFailure.assertion("Il tracker CloudKit ha contato più volte un completamento o un evento terminale non osservato.")
+        }
+        return "CloudKitRuntimeEventTracker rende idempotenti i completamenti duplicati e ignora eventi terminali senza start osservato."
     }
 
     private func testRealDatabaseCRUDAndProductionPath() throws -> String {
@@ -635,6 +1305,192 @@ struct DebugDiagnosticsView: View {
             throw DiagnosticFailure.assertion("La seconda materializzazione ha creato \(secondPass.count) duplicati.")
         }
         return "Creata e salvata una serie di quattro occorrenze nel database persistente; fetch per recurrenceID, indici 1–4 e idempotenza della materializzazione verificati."
+    }
+
+    /// Verifica sullo store persistente che la modifica della scadenza di una
+    /// singola occorrenza aggiorni gli eventi derivati senza cambiare identità
+    /// o data delle altre occorrenze della serie.
+    private func testRealRecurringOccurrenceDeadlineEditUpdatesEvents() throws -> String {
+        let context = modelContext
+        let seriesID = UUID()
+        let start = Calendar.current.date(byAdding: .day, value: 12, to: .now) ?? .now.addingTimeInterval(12 * 86_400)
+        let base = TodoTask(
+            title: "DEBUG-REAL-RECURRENCE-EVENTS-\(seriesID.uuidString)",
+            deadLine: start,
+            reminderOffsetMinutes: 60
+        )
+        base.isDebugTask = true
+        base.recurrenceRule = RecurrenceEngine.Rule.daily.rawValue
+        base.recurrenceInterval = 1
+        base.recurrenceID = seriesID
+        base.occurrenceIndex = 1
+        base.recurrenceStartDate = start
+        base.recurrenceCount = 3
+        context.insert(base)
+
+        var created: [TodoTask] = []
+        defer {
+            created.forEach { context.delete($0) }
+            context.delete(base)
+            do {
+                try context.save()
+                context.processPendingChanges()
+            } catch {
+                AppLogger.persistence.error("Cleanup ricorrenza/eventi diagnostica fallito: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+
+        try context.save()
+        created = try RecurrenceEngine.materializeFutureOccurrences(for: base, in: context)
+        created.forEach { $0.isDebugTask = true }
+        try context.save()
+
+        guard let occurrence = created.first,
+              let originalDeadline = occurrence.deadLine else {
+            throw DiagnosticFailure.assertion("La materializzazione non ha prodotto un'occorrenza con scadenza.")
+        }
+
+        let referenceDate = Date.now
+        let before = NotificationManager.TaskEventCalculator.allEvents(
+            for: occurrence,
+            now: referenceDate,
+            lead: .threeDays,
+            alarmAuthorizationAvailable: false
+        )
+        guard let oldReminder = before.first(where: { $0.type == "reminder" }),
+              let oldDeadline = before.first(where: { $0.type == "deadline" }) else {
+            throw DiagnosticFailure.assertion("L'occorrenza non ha prodotto reminder e deadline prima della modifica.")
+        }
+
+        // Snapshot every other persisted member of the series, including the
+        // base occurrence. Comparing only created.dropFirst() would omit the
+        // base task from the expected values and produce a false failure.
+        let seriesDescriptor = FetchDescriptor<TodoTask>(
+            predicate: #Predicate<TodoTask> { $0.recurrenceID == seriesID }
+        )
+        let originalSiblingDeadlines = Dictionary(
+            uniqueKeysWithValues: try context.fetch(seriesDescriptor)
+                .filter { $0.id != occurrence.id }
+                .compactMap { task in task.deadLine.map { (task.id, $0) } }
+        )
+        let shiftedDeadline = originalDeadline.addingTimeInterval(3_600)
+        occurrence.deadLine = shiftedDeadline
+        try context.save()
+
+        let occurrenceID = occurrence.id
+        let descriptor = FetchDescriptor<TodoTask>(
+            predicate: #Predicate<TodoTask> { $0.id == occurrenceID }
+        )
+        guard let persisted = try context.fetch(descriptor).first else {
+            throw DiagnosticFailure.assertion("L'occorrenza modificata non è stata riletta dallo store.")
+        }
+
+        let after = NotificationManager.TaskEventCalculator.allEvents(
+            for: persisted,
+            now: referenceDate,
+            lead: .threeDays,
+            alarmAuthorizationAvailable: false
+        )
+        guard let newReminder = after.first(where: { $0.type == "reminder" }),
+              let newDeadline = after.first(where: { $0.type == "deadline" }),
+              oldReminder.id == newReminder.id,
+              oldDeadline.id == newDeadline.id,
+              abs(newReminder.date.timeIntervalSince(oldReminder.date) - 3_600) < 1,
+              abs(newDeadline.date.timeIntervalSince(oldDeadline.date) - 3_600) < 1,
+              after.count == Set(after.map(\.id)).count else {
+            throw DiagnosticFailure.assertion("Gli eventi non riflettono la nuova scadenza, hanno cambiato identità o contengono duplicati.")
+        }
+
+        let persistedSeries = try context.fetch(seriesDescriptor)
+        let siblingPersistedDeadlines = Dictionary(
+            uniqueKeysWithValues: persistedSeries
+                .filter { $0.id != occurrenceID }
+                .compactMap { task in task.deadLine.map { (task.id, $0) } }
+        )
+        guard siblingPersistedDeadlines == originalSiblingDeadlines else {
+            throw DiagnosticFailure.assertion("La modifica di una singola occorrenza ha alterato le scadenze delle altre occorrenze.")
+        }
+
+        return "Serie di tre occorrenze salvata nello store persistente. Spostata di un'ora una sola scadenza; reminder e deadline ricalcolati della stessa durata, identificativi stabili, nessun evento duplicato e nessuna modifica alle altre occorrenze."
+    }
+
+    /// Verifica le transizioni persistenti tra reminder ordinario, AlarmKit,
+    /// fallback per autorizzazione assente e snooze manuale esclusivo.
+    private func testRealNotificationStateTransitions() throws -> String {
+        let context = modelContext
+        let id = UUID()
+        let deadline = Date.now.addingTimeInterval(7 * 86_400)
+        let task = TodoTask(
+            id: id,
+            title: "DEBUG-REAL-NOTIFICATION-TRANSITIONS-\(id.uuidString)",
+            deadLine: deadline,
+            reminderOffsetMinutes: 45
+        )
+        task.isDebugTask = true
+        context.insert(task)
+        defer {
+            context.delete(task)
+            do {
+                try context.save()
+                context.processPendingChanges()
+            } catch {
+                AppLogger.persistence.error("Cleanup transizioni notifiche diagnostiche fallito: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+
+        try context.save()
+        let initial = NotificationManager.TaskEventCalculator.allEvents(
+            for: task,
+            now: .now,
+            lead: .threeDays,
+            alarmAuthorizationAvailable: true
+        )
+        guard initial.contains(where: { $0.type == "global" }),
+              initial.contains(where: { $0.type == "reminder" }),
+              initial.contains(where: { $0.type == "deadline" }) else {
+            throw DiagnosticFailure.assertion("Il task standard non ha prodotto global, reminder e deadline attesi.")
+        }
+
+        task.excludeGlobalNotification = true
+        task.reminderOffsetMinutes = nil
+        task.alarmEnabled = true
+        try context.save()
+
+        let alarmEvents = NotificationManager.TaskEventCalculator.allEvents(
+            for: task,
+            now: .now,
+            lead: .threeDays,
+            alarmAuthorizationAvailable: true
+        )
+        guard alarmEvents.count == 1, alarmEvents.first?.type == "alarmBadge" else {
+            throw DiagnosticFailure.assertion("Con AlarmKit autorizzato deve restare soltanto l'evento badge, senza deadline ordinaria o reminder.")
+        }
+
+        let fallbackEvents = NotificationManager.TaskEventCalculator.allEvents(
+            for: task,
+            now: .now,
+            lead: .threeDays,
+            alarmAuthorizationAvailable: false
+        )
+        guard fallbackEvents.count == 1, fallbackEvents.first?.type == "deadline" else {
+            throw DiagnosticFailure.assertion("Senza autorizzazione AlarmKit deve essere generata una sola deadline ordinaria.")
+        }
+
+        task.manualSnoozeUntil = Date.now.addingTimeInterval(2 * 3_600)
+        try context.save()
+        let snoozed = NotificationManager.TaskEventCalculator.allEvents(
+            for: task,
+            now: .now,
+            lead: .threeDays,
+            alarmAuthorizationAvailable: true
+        )
+        guard snoozed.count == 1,
+              snoozed.first?.type == "manualSnooze",
+              snoozed.first?.id == "task.\(id.uuidString).manualSnooze" else {
+            throw DiagnosticFailure.assertion("Lo snooze manuale non sostituisce in modo esclusivo gli altri eventi.")
+        }
+
+        return "Task persistito: verificati eventi standard, esclusione globale, reminder rimosso, AlarmKit senza notifica deadline duplicata, fallback ordinario senza autorizzazione e snooze manuale esclusivo. Nessuna richiesta di sistema è stata programmata."
     }
 
     private func testRealRecurringAttachmentPropagation() throws -> String {
@@ -1425,6 +2281,24 @@ struct DebugDiagnosticsView: View {
         }
         await runTest("TaskAttachment: percorso relativo non valido non deve uscire dalla directory") {
             try testTaskAttachmentRejectsTraversalPath()
+        }
+        await runTest("DocumentImportService: importazione immagine e verifica fisica") {
+            try testDocumentImageImportProductionSuccess()
+        }
+        await runTest("DocumentImportService: rollback importazione immagine dopo errore save") {
+            try testDocumentImageImportSaveFailureRollsBack()
+        }
+        await runTest("DocumentImportService: importazione PDF e verifica fisica") {
+            try testDocumentPDFImportProductionSuccess()
+        }
+        await runTest("DocumentImportService: rollback importazione PDF dopo errore save") {
+            try testDocumentPDFImportSaveFailureRollsBack()
+        }
+        await runTest("WalletImportService: importazione logo e verifica fisica") {
+            try testWalletLogoImportProductionSuccess()
+        }
+        await runTest("WalletImportService: rollback importazione logo dopo errore save") {
+            try testWalletLogoImportSaveFailureRollsBack()
         }
 
     }
@@ -5787,6 +6661,301 @@ struct DebugDiagnosticsView: View {
             lines.append("")
         }
         return lines.joined(separator: "\n")
+    }
+
+    // MARK: - Document and Wallet import production integration
+
+    private func diagnosticAssetFileNames(in directory: URL?) throws -> Set<String> {
+        guard let directory, FileManager.default.fileExists(atPath: directory.path) else {
+            return []
+        }
+        return Set(try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ).map(\.lastPathComponent))
+    }
+
+    private func makeDiagnosticImage() throws -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
+        let image = renderer.image { context in
+            UIColor(red: 0.2, green: 0.4, blue: 0.7, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+        }
+        guard image.jpegData(compressionQuality: 0.85)?.isEmpty == false else {
+            throw DiagnosticFailure.assertion("Impossibile generare l'immagine sintetica del test.")
+        }
+        return image
+    }
+
+    private func testDocumentImageImportProductionSuccess() throws -> String {
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+        let documentID = UUID()
+        let document = DocumentItem(name: "DEBUG-ONLY document image import", notificationEnabled: false)
+        document.id = documentID
+        context.insert(document)
+        try context.save()
+        var createdPaths: [String] = []
+        defer {
+            for path in createdPaths {
+                DocumentAssetStore.delete(relativePath: path)
+                DocumentAssetStore.deleteCloudMirror(relativePath: path)
+            }
+            if let persisted = try? context.fetch(FetchDescriptor<DocumentItem>()).first(where: { $0.id == documentID }) {
+                context.delete(persisted)
+                try? context.save()
+            }
+        }
+
+        try DocumentImportService.importImages([try makeDiagnosticImage()], into: document, in: context)
+        createdPaths = document.assets?.map(\.relativePath) ?? []
+        let assets = try context.fetch(FetchDescriptor<DocumentAsset>()).filter { $0.document?.id == documentID }
+        guard assets.count == 1,
+              let asset = assets.first,
+              asset.kind == .image,
+              asset.pageIndex == 0,
+              asset.fileSize > 0,
+              DocumentAssetStore.isLocallyAvailable(relativePath: asset.relativePath),
+              let data = DocumentAssetStore.loadData(relativePath: asset.relativePath),
+              !data.isEmpty else {
+            throw DiagnosticFailure.assertion("Import immagine: record, relazione, file locale o contenuto non risultano coerenti.")
+        }
+        return "Percorso reale DocumentImportService.importImages: immagine sintetica salvata, record e relazione persistiti, file locale rileggibile e dimensione coerente. Cleanup limitato al percorso UUID creato dal test."
+    }
+
+    private func testDocumentImageImportSaveFailureRollsBack() throws -> String {
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+        let documentID = UUID()
+        let document = DocumentItem(name: "DEBUG-ONLY document image rollback", notificationEnabled: false)
+        document.id = documentID
+        context.insert(document)
+        try context.save()
+        let localFilesBefore = try diagnosticAssetFileNames(in: DocumentAssetStore.assetsDirectory)
+        let cloudFilesBefore = try diagnosticAssetFileNames(in: AssetDirectoryCoordinator.cloudDirectory(for: .documentAssets))
+        var saveFailureObserved = false
+        do {
+            try DocumentImportService.importImages(
+                [try makeDiagnosticImage()], into: document, in: context,
+                saveOperation: { throw DiagnosticFailure.assertion("INJECTED-DOCUMENT-IMAGE-SAVE-FAILURE") }
+            )
+        } catch {
+            saveFailureObserved = true
+        }
+        let assets = try context.fetch(FetchDescriptor<DocumentAsset>()).filter { $0.document?.id == documentID }
+        let localFilesAfter = try diagnosticAssetFileNames(in: DocumentAssetStore.assetsDirectory)
+        let cloudFilesAfter = try diagnosticAssetFileNames(in: AssetDirectoryCoordinator.cloudDirectory(for: .documentAssets))
+        let hasChanges = context.hasChanges
+        context.delete(document)
+        try context.save()
+        guard saveFailureObserved, assets.isEmpty, !hasChanges,
+              localFilesBefore == localFilesAfter, cloudFilesBefore == cloudFilesAfter else {
+            throw DiagnosticFailure.assertion("Errore save immagine: rollback non ha lasciato il contesto pulito o ha conservato asset sintetici.")
+        }
+        return "Errore save iniettato nel percorso reale: DocumentImportService ha annullato la transazione; nessun DocumentAsset residuo e nessuna modifica pendente nel contesto."
+    }
+
+    private func testDocumentPDFImportProductionSuccess() throws -> String {
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+        let documentID = UUID()
+        let document = DocumentItem(name: "DEBUG-ONLY document PDF import", notificationEnabled: false)
+        document.id = documentID
+        context.insert(document)
+        try context.save()
+        let sourceURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ForMemo-Diagnostic-\(UUID().uuidString).pdf")
+        let payload = Data("%PDF-1.4\n% ForMemo synthetic diagnostic PDF\n%%EOF\n".utf8)
+        try payload.write(to: sourceURL, options: .atomic)
+        var createdPaths: [String] = []
+        defer {
+            try? FileManager.default.removeItem(at: sourceURL)
+            for path in createdPaths {
+                DocumentAssetStore.delete(relativePath: path)
+                DocumentAssetStore.deleteCloudMirror(relativePath: path)
+            }
+            if let persisted = try? context.fetch(FetchDescriptor<DocumentItem>()).first(where: { $0.id == documentID }) {
+                context.delete(persisted)
+                try? context.save()
+            }
+        }
+
+        try DocumentImportService.importPDF(from: sourceURL, into: document, in: context)
+        createdPaths = document.assets?.map(\.relativePath) ?? []
+        let assets = try context.fetch(FetchDescriptor<DocumentAsset>()).filter { $0.document?.id == documentID }
+        guard assets.count == 1,
+              let asset = assets.first,
+              asset.kind == .pdf,
+              asset.pageIndex == 0,
+              asset.fileSize == Int64(payload.count),
+              DocumentAssetStore.loadData(relativePath: asset.relativePath) == payload else {
+            throw DiagnosticFailure.assertion("Import PDF: record, relazione o contenuto fisico non corrispondono al payload sorgente.")
+        }
+        return "Percorso reale DocumentImportService.importPDF: payload PDF sintetico copiato, record e relazione persistiti, bytes riletti identici. Cleanup limitato all'asset UUID del test."
+    }
+
+    private func testDocumentPDFImportSaveFailureRollsBack() throws -> String {
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+        let documentID = UUID()
+        let document = DocumentItem(name: "DEBUG-ONLY document PDF rollback", notificationEnabled: false)
+        document.id = documentID
+        context.insert(document)
+        try context.save()
+
+        let originalUpdatedAt = document.updatedAt
+        let originalAssetIDs = Set(try context.fetch(FetchDescriptor<DocumentAsset>()).map(\.id))
+        let sourceURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ForMemo-Diagnostic-\(UUID().uuidString).pdf")
+        try Data("%PDF-1.4\n% rollback fixture\n%%EOF\n".utf8).write(to: sourceURL, options: .atomic)
+        let localFilesBefore = try diagnosticAssetFileNames(in: DocumentAssetStore.assetsDirectory)
+        let cloudFilesBefore = try diagnosticAssetFileNames(in: AssetDirectoryCoordinator.cloudDirectory(for: .documentAssets))
+        defer {
+            try? FileManager.default.removeItem(at: sourceURL)
+            context.delete(document)
+            try? context.save()
+        }
+
+        var saveFailureObserved = false
+        var injectionExecuted = false
+        var serviceErrorReturned = false
+        do {
+            try DocumentImportService.importPDF(
+                from: sourceURL, into: document, in: context,
+                saveOperation: {
+                    injectionExecuted = true
+                    throw DiagnosticFailure.assertion("INJECTED-DOCUMENT-PDF-SAVE-FAILURE")
+                }
+            )
+        } catch {
+            saveFailureObserved = true
+            let serviceError = error as NSError
+            serviceErrorReturned = serviceError.domain == "DocumentImportService" && serviceError.code == 2
+        }
+
+        // Misura separatamente i quattro possibili residui. Non confrontare
+        // l'intero contenuto delle directory: file preesistenti possono cambiare
+        // per attività indipendenti mentre la diagnostica è in esecuzione.
+        let allAssetsAfter = try context.fetch(FetchDescriptor<DocumentAsset>())
+        let newAssets = allAssetsAfter.filter { !originalAssetIDs.contains($0.id) }
+        let relatedAssets = allAssetsAfter.filter { $0.document?.id == documentID }
+        let relationshipIsRestored = (document.assets ?? []).isEmpty
+        let updatedAtIsRestored = document.updatedAt == originalUpdatedAt
+        let hasChanges = context.hasChanges
+        let localFilesAfter = try diagnosticAssetFileNames(in: DocumentAssetStore.assetsDirectory)
+        let cloudFilesAfter = try diagnosticAssetFileNames(in: AssetDirectoryCoordinator.cloudDirectory(for: .documentAssets))
+        let newLocalFiles = localFilesAfter.subtracting(localFilesBefore).filter { $0.lowercased().hasSuffix(".pdf") }
+        let newCloudFiles = cloudFilesAfter.subtracting(cloudFilesBefore).filter { $0.lowercased().hasSuffix(".pdf") }
+
+        let checks: [(String, Bool)] = [
+            ("errore di salvataggio propagato", saveFailureObserved),
+            ("fault injection effettivamente eseguita", injectionExecuted),
+            ("errore DocumentImportService code 2 restituito", serviceErrorReturned),
+            ("nessun DocumentAsset nuovo", newAssets.isEmpty),
+            ("nessun asset collegato al documento", relatedAssets.isEmpty),
+            ("relazione ripristinata", relationshipIsRestored),
+            ("updatedAt ripristinato", updatedAtIsRestored),
+            ("contesto senza modifiche pendenti", !hasChanges),
+            ("nessun nuovo PDF locale", newLocalFiles.isEmpty),
+            ("nessun nuovo PDF nel mirror iCloud", newCloudFiles.isEmpty)
+        ]
+
+        // Se il percorso di produzione lascia residui, rimuove soltanto gli
+        // asset e i PDF nuovi osservati durante questo test sintetico.
+        for asset in newAssets {
+            DocumentAssetStore.delete(relativePath: asset.relativePath)
+            DocumentAssetStore.deleteCloudMirror(relativePath: asset.relativePath)
+            context.delete(asset)
+        }
+        for name in newLocalFiles {
+            DocumentAssetStore.delete(relativePath: name)
+        }
+        for name in newCloudFiles {
+            DocumentAssetStore.deleteCloudMirror(relativePath: name)
+        }
+        if !newAssets.isEmpty { try? context.save() }
+
+        let failedChecks = checks.filter { !$0.1 }.map { $0.0 }
+        let newAssetSummary = newAssets.map { "\($0.id.uuidString):\($0.relativePath)" }.joined(separator: ", ")
+        let localSummary = newLocalFiles.sorted().joined(separator: ", ")
+        let cloudSummary = newCloudFiles.sorted().joined(separator: ", ")
+        let report = "Verifiche: " + checks.map { "\($0.0)=\($0.1 ? "OK" : "KO")" }.joined(separator: "; ")
+            + ". Asset nuovi: \(newAssetSummary.isEmpty ? "nessuno" : newAssetSummary)"
+            + ". PDF locali nuovi: \(localSummary.isEmpty ? "nessuno" : localSummary)"
+            + ". PDF mirror nuovi: \(cloudSummary.isEmpty ? "nessuno" : cloudSummary)"
+
+        guard failedChecks.isEmpty else {
+            throw DiagnosticFailure.assertion("Rollback PDF non conforme [\(failedChecks.joined(separator: ", "))]. \(report). I residui sintetici rilevati sono stati rimossi dal test.")
+        }
+        return "Errore save iniettato nel percorso reale. Tutte le verifiche di rollback sono riuscite. \(report)."
+    }
+
+    private func testWalletLogoImportProductionSuccess() throws -> String {
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+        let cardID = UUID()
+        let card = LoyaltyCard(id: cardID, storeName: "DEBUG-ONLY wallet logo import", barcodeValue: "DIAG-\(cardID.uuidString)", barcodeFormat: "code128")
+        context.insert(card)
+        try context.save()
+        var createdPaths: [String] = []
+        defer {
+            for path in createdPaths {
+                WalletAssetStore.delete(relativePath: path)
+                WalletAssetStore.deleteCloudMirror(relativePath: path)
+            }
+            if let persisted = try? context.fetch(FetchDescriptor<LoyaltyCard>()).first(where: { $0.id == cardID }) {
+                context.delete(persisted)
+                try? context.save()
+            }
+        }
+
+        try WalletImportService.importLogo(try makeDiagnosticImage(), into: card, in: context)
+        createdPaths = card.assets?.map(\.relativePath) ?? []
+        let assets = try context.fetch(FetchDescriptor<WalletAsset>()).filter { $0.card?.id == cardID }
+        guard assets.count == 1,
+              let asset = assets.first,
+              asset.kind == .logo,
+              card.loyaltyLogoRelativePath == asset.relativePath,
+              asset.fileSize > 0,
+              WalletAssetStore.isLocallyAvailable(relativePath: asset.relativePath),
+              let data = WalletAssetStore.loadData(relativePath: asset.relativePath),
+              !data.isEmpty else {
+            throw DiagnosticFailure.assertion("Import logo Wallet: record, relazione, percorso legacy o file locale non coerenti.")
+        }
+        return "Percorso reale WalletImportService.importLogo: logo sintetico salvato, relazione e percorso legacy allineati, file locale rileggibile. Cleanup limitato al percorso UUID creato dal test."
+    }
+
+    private func testWalletLogoImportSaveFailureRollsBack() throws -> String {
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+        let cardID = UUID()
+        let card = LoyaltyCard(id: cardID, storeName: "DEBUG-ONLY wallet logo rollback", barcodeValue: "DIAG-\(cardID.uuidString)", barcodeFormat: "code128")
+        context.insert(card)
+        try context.save()
+        let localFilesBefore = try diagnosticAssetFileNames(in: WalletAssetStore.assetsDirectory)
+        let cloudFilesBefore = try diagnosticAssetFileNames(in: AssetDirectoryCoordinator.cloudDirectory(for: .walletAssets))
+        var saveFailureObserved = false
+        do {
+            try WalletImportService.importLogo(
+                try makeDiagnosticImage(), into: card, in: context,
+                saveOperation: { throw DiagnosticFailure.assertion("INJECTED-WALLET-LOGO-SAVE-FAILURE") }
+            )
+        } catch {
+            saveFailureObserved = true
+        }
+        let assets = try context.fetch(FetchDescriptor<WalletAsset>()).filter { $0.card?.id == cardID }
+        let localFilesAfter = try diagnosticAssetFileNames(in: WalletAssetStore.assetsDirectory)
+        let cloudFilesAfter = try diagnosticAssetFileNames(in: AssetDirectoryCoordinator.cloudDirectory(for: .walletAssets))
+        let logoPath = card.loyaltyLogoRelativePath
+        let hasChanges = context.hasChanges
+        context.delete(card)
+        try context.save()
+        guard saveFailureObserved, assets.isEmpty, logoPath == nil, !hasChanges,
+              localFilesBefore == localFilesAfter, cloudFilesBefore == cloudFilesAfter else {
+            throw DiagnosticFailure.assertion("Errore save logo: rollback non ha ripristinato relazione, percorso legacy e stato pulito.")
+        }
+        return "Errore save iniettato nel percorso reale: WalletImportService ha annullato il commit, ripristinato il percorso logo precedente e rimosso l'asset sintetico."
     }
 
     private func testDocumentSaveCommitSuccess() throws -> String {

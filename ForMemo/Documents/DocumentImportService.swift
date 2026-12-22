@@ -105,8 +105,6 @@ final class DocumentImportService {
       }
     }
 
-    let originalAssets = document.assets
-    let originalUpdatedAt = document.updatedAt
     let result = try DocumentAssetStore.savePDF(
       from: sourceURL
     )
@@ -144,9 +142,12 @@ final class DocumentImportService {
       }
       context.processPendingChanges()
     } catch {
+      // safeSave already rolls the context back when persistence fails.
+      // A second rollback is harmless, but reassigning the old relationship
+      // and timestamp after rollback marks the context as changed again.
+      // Rollback restores the persisted model snapshot; only remove the files
+      // created by this import attempt here.
       context.rollback()
-      document.assets = originalAssets
-      document.updatedAt = originalUpdatedAt
       DocumentAssetStore.delete(relativePath: result.relativePath)
       DocumentAssetStore.deleteCloudMirror(relativePath: result.relativePath)
       throw error
