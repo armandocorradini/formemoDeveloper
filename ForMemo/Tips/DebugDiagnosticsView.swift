@@ -47,8 +47,8 @@ struct DebugDiagnosticsView: View {
 
                 Text(
                     isRunning
-                        ? "Test \(results.count + 1)/321 — \(currentTestTitle ?? "Preparazione…")"
-                        : "Progressione: \(results.count)/321 test completati"
+                        ? "Test \(results.count + 1)/346 — \(currentTestTitle ?? "Preparazione…")"
+                        : "Progressione: \(results.count)/346 test completati"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -105,7 +105,7 @@ struct DebugDiagnosticsView: View {
                 }
 
                 Section {
-                    Text("I test sul database reale inseriscono e salvano temporaneamente record diagnostici nel database persistente dell'app, verificano i percorsi di produzione supportati e rimuovono esclusivamente i record creati dal test. Non eseguono ricostruzioni globali delle notifiche né eliminazioni globali. Se iCloud è attivo, i record di prova potrebbero sincronizzarsi brevemente prima della pulizia. I test isolati usano archivi SwiftData in memoria o temporanei su disco con UUID, rimossi al termine. I test degli asset creano file sintetici UUID nelle directory TaskAttachments, DocumentAssets, WalletAssets e nei rispettivi cestini. Il test RemoteAssetCleanup aggiunge riferimenti temporanei a tutti i file già presenti prima di invocare il coordinatore reale: soltanto i file UUID creati dal test possono essere rimossi. I test rimuovono esclusivamente i file creati da loro; nessun file personale preesistente viene selezionato per la cancellazione.")
+                    Text("I test sul database reale inseriscono e salvano temporaneamente record diagnostici nel database persistente dell'app, verificano i percorsi di produzione supportati e rimuovono esclusivamente i record creati dal test. Non eseguono ricostruzioni globali delle notifiche né eliminazioni globali. Se iCloud è attivo, i record di prova potrebbero sincronizzarsi brevemente prima della pulizia. I test CloudKit Development scrivono record sintetici ForMemoDiagnosticProbe nel database privato del container predefinito, verificano save/fetch/update/delete direttamente sul server e li eliminano al termine; se l'app viene terminata durante una prova, un record diagnostico potrebbe restare nell'ambiente Development. Non vengono letti o modificati record personali CloudKit. I test isolati usano archivi SwiftData in memoria o temporanei su disco con UUID, rimossi al termine. I test degli asset creano file sintetici UUID nelle directory TaskAttachments, DocumentAssets, WalletAssets e nei rispettivi cestini. Il test RemoteAssetCleanup aggiunge riferimenti temporanei a tutti i file già presenti prima di invocare il coordinatore reale: soltanto i file UUID creati dal test possono essere rimossi. I test rimuovono esclusivamente i file creati da loro; nessun file personale preesistente viene selezionato per la cancellazione.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
@@ -252,6 +252,7 @@ struct DebugDiagnosticsView: View {
         }
 
         await performIsolatedTests()
+        await performCloudKitDevelopmentTests()
         await performReliabilityHardeningTests()
         await performAssetCriticalityTests()
         await performOrphanAttachmentAudit()
@@ -1231,6 +1232,190 @@ struct DebugDiagnosticsView: View {
             throw DiagnosticFailure.assertion("Il tracker CloudKit ha contato più volte un completamento o un evento terminale non osservato.")
         }
         return "CloudKitRuntimeEventTracker rende idempotenti i completamenti duplicati e ignora eventi terminali senza start osservato."
+    }
+
+    // MARK: - CloudKit Development integration tests
+
+    /// Esegue test CloudKit diretti sul database privato del container predefinito
+    /// dell'app. In una build DEBUG avviata da Xcode, il servizio usa l'ambiente
+    /// Development previsto dalla firma. Ogni prova crea record sintetici con
+    /// nome UUID e li elimina anche in caso di errore.
+    private func performCloudKitDevelopmentTests() async {
+        await runTest("CloudKit Development: account iCloud disponibile") {
+            let status = try await CKContainer.default().accountStatus()
+            guard status == .available else {
+                throw DiagnosticFailure.assertion(
+                    "Account iCloud non disponibile per CloudKit. Stato: \(status.rawValue). Nessun record diagnostico creato."
+                )
+            }
+            return "CloudKit ha confermato un account iCloud disponibile. Build DEBUG: l'ambiente CloudKit è determinato dalla firma Development di Xcode."
+        }
+
+        await runTest("CloudKit Development: identità utente iCloud risolvibile") {
+            let userRecordID = try await CKContainer.default().userRecordID()
+            guard !userRecordID.recordName.isEmpty else {
+                throw DiagnosticFailure.assertion("CloudKit ha restituito un'identità utente vuota.")
+            }
+            return "CloudKit ha restituito un identificativo utente valido. Il valore identificativo non viene scritto nel rapporto."
+        }
+
+        let cases = [
+            "testo ASCII",
+            "testo Unicode",
+            "stringa vuota",
+            "testo multilinea",
+            "testo lungo",
+            "numero zero",
+            "numero positivo",
+            "numero negativo",
+            "numero decimale",
+            "booleano true",
+            "booleano false",
+            "data e ora",
+            "payload binario",
+            "array di stringhe",
+            "UUID serializzato",
+            "JSON serializzato",
+            "caratteri speciali",
+            "payload misto e aggiornamento"
+        ]
+
+        for (index, label) in cases.enumerated() {
+            let caseNumber = index + 1
+            await runTest("CloudKit Development \(caseNumber)/18: round-trip \(label)") {
+                try await testCloudKitDevelopmentRecordRoundTrip(caseNumber: caseNumber)
+            }
+        }
+    }
+
+    /// Verifica sul database privato reale: save, fetch, integrità del payload,
+    /// update, seconda lettura, delete e conferma server-side dell'assenza.
+    /// Non legge né modifica record dell'app o dell'utente.
+    private func testCloudKitDevelopmentRecordRoundTrip(caseNumber: Int) async throws -> String {
+        let container = CKContainer.default()
+        let status = try await container.accountStatus()
+        guard status == .available else {
+            throw DiagnosticFailure.assertion(
+                "Account iCloud non disponibile; round-trip CloudKit non eseguibile (stato \(status.rawValue))."
+            )
+        }
+
+        let database = container.privateCloudDatabase
+        let recordID = CKRecord.ID(
+            recordName: "ForMemo-Diagnostic-\(UUID().uuidString)"
+        )
+        let record = CKRecord(
+            recordType: "ForMemoDiagnosticProbe",
+            recordID: recordID
+        )
+
+        // Il campo `payload` è definito STRING nello schema Development esistente.
+        // I casi numerici, booleani, data, binari e array vengono quindi codificati
+        // in rappresentazioni testuali canoniche, senza tentare di cambiare tipo
+        // al campo CloudKit né modificare lo schema del container.
+        let expectedPayload: String
+        switch caseNumber {
+        case 1:
+            expectedPayload = "ForMemo diagnostic ASCII payload"
+        case 2:
+            expectedPayload = "Verifica Unicode: àèìòù — 東京 — 🔐"
+        case 3:
+            expectedPayload = ""
+        case 4:
+            expectedPayload = "riga uno\nriga due\nriga tre"
+        case 5:
+            expectedPayload = String(repeating: "CloudKit-development-", count: 256)
+        case 6:
+            expectedPayload = "int64:0"
+        case 7:
+            expectedPayload = "int64:9223372036"
+        case 8:
+            expectedPayload = "int64:-9223372036"
+        case 9:
+            expectedPayload = "double:12345.678901"
+        case 10:
+            expectedPayload = "bool:true"
+        case 11:
+            expectedPayload = "bool:false"
+        case 12:
+            expectedPayload = "date:1800000000"
+        case 13:
+            expectedPayload = "data:" + Data([0, 1, 2, 127, 128, 254, 255]).base64EncodedString()
+        case 14:
+            expectedPayload = "array:[\"uno\",\"二\",\"three\"]"
+        case 15:
+            expectedPayload = "uuid:" + UUID().uuidString
+        case 16:
+            expectedPayload = #"{"schema":1,"source":"ForMemo-Diagnostics","valid":true}"#
+        case 17:
+            expectedPayload = "!@#$%^&*()[]{};:'\",.<>/?\\|"
+        default:
+            expectedPayload = "mixed:\(UUID().uuidString):Δ"
+        }
+
+        record["probeMarker"] = "ForMemo-Diagnostic-Only" as CKRecordValue
+        record["caseNumber"] = NSNumber(value: caseNumber)
+        record["revision"] = NSNumber(value: 1)
+        record["createdAt"] = Date.now as NSDate
+        record["payload"] = expectedPayload as CKRecordValue
+
+        var recordWasSaved = false
+        do {
+            let saved = try await database.save(record)
+            recordWasSaved = true
+
+            guard saved.recordID == recordID,
+                  let fetched = try? await database.record(for: recordID),
+                  fetched.recordType == "ForMemoDiagnosticProbe",
+                  (fetched["probeMarker"] as? String) == "ForMemo-Diagnostic-Only",
+                  (fetched["caseNumber"] as? NSNumber)?.intValue == caseNumber,
+                  let fetchedPayload = fetched["payload"] as? String,
+                  fetchedPayload == expectedPayload else {
+                throw DiagnosticFailure.assertion(
+                    "CloudKit save/fetch non ha conservato tipo record, marker, numero caso o payload."
+                )
+            }
+
+            fetched["revision"] = NSNumber(value: 2)
+            fetched["updatedAt"] = Date.now as NSDate
+            fetched["payload"] = "updated-\(caseNumber)" as NSString
+            let updated = try await database.save(fetched)
+
+            guard let reread = try? await database.record(for: recordID),
+                  (reread["revision"] as? NSNumber)?.intValue == 2,
+                  (reread["payload"] as? String) == "updated-\(caseNumber)",
+                  updated.recordID == recordID else {
+                throw DiagnosticFailure.assertion(
+                    "CloudKit update non confermato da una nuova lettura server-side."
+                )
+            }
+
+            _ = try await database.deleteRecord(withID: recordID)
+            recordWasSaved = false
+
+            do {
+                _ = try await database.record(for: recordID)
+                throw DiagnosticFailure.assertion(
+                    "Il record diagnostico risulta ancora leggibile dopo la cancellazione."
+                )
+            } catch let cloudError as CKError where cloudError.code == .unknownItem {
+                // Expected: the server confirms that the diagnostic record is gone.
+            }
+
+            return "Database privato CloudKit: save, fetch, confronto esatto del payload testuale, update, nuova lettura e delete confermati dal server. I valori numerici, booleani, data, binari e array sono serializzati perché il campo payload dello schema è STRING. Record sintetico eliminato."
+        } catch {
+            let originalFailure = error
+            if recordWasSaved {
+                do {
+                    _ = try await database.deleteRecord(withID: recordID)
+                } catch {
+                    throw DiagnosticFailure.assertion(
+                        "Test CloudKit fallito (\\(originalFailure.localizedDescription)); inoltre il cleanup del record diagnostico non è riuscito (\\(error.localizedDescription)). Verificare il record ForMemo-Diagnostic nella Development Console."
+                    )
+                }
+            }
+            throw originalFailure
+        }
     }
 
     private func testRealDatabaseCRUDAndProductionPath() throws -> String {
@@ -2558,6 +2743,32 @@ struct DebugDiagnosticsView: View {
         }
         await runTest("Eliminati di recente: un errore simulato di coordinamento dei file conserva il file originale") {
             try await testTaskRestoreInjectedCoordinationFailurePreservesSource()
+        }
+        await runTest("Eliminati di recente: coordinamento negato in lettura") {
+            try await testTaskRestoreCoordinationErrorPreservesSource(
+                domain: "NSCocoaErrorDomain", code: 257, label: "lettura negata"
+            )
+        }
+        await runTest("Eliminati di recente: coordinamento negato in scrittura") {
+            try await testTaskRestoreCoordinationErrorPreservesSource(
+                domain: "NSCocoaErrorDomain", code: 513, label: "scrittura negata"
+            )
+        }
+        await runTest("Eliminati di recente: spazio insufficiente durante la copia coordinata") {
+            try await testTaskRestoreCoordinationErrorPreservesSource(
+                domain: "NSPOSIXErrorDomain", code: 28, label: "spazio insufficiente"
+            )
+        }
+        await runTest("Eliminati di recente: file sorgente scomparso durante il coordinamento") {
+            try await testTaskRestoreCoordinationErrorPreservesSource(
+                domain: "NSCocoaErrorDomain", code: 260,
+                label: "sorgente scomparsa", removeSourceBeforeThrow: true
+            )
+        }
+        await runTest("Eliminati di recente: provider non disponibile durante la copia coordinata") {
+            try await testTaskRestoreCoordinationErrorPreservesSource(
+                domain: "NSFileProviderErrorDomain", code: 1, label: "provider non disponibile"
+            )
         }
         await runTest("Eliminati di recente: l'indisponibilità temporanea di File Provider consente un nuovo tentativo") {
             try await testTaskRestoreTransientProviderFailureCanBeRetried()
@@ -11066,6 +11277,122 @@ struct DebugDiagnosticsView: View {
         }
 
         return "restoreWithResultAsync ha attraversato il preflight e il livello di copia coordinata; l'errore di coordinamento iniettato ha bloccato il restore senza creare modelli o consumare il file in Recently Deleted."
+    }
+
+    /// Exercises distinct filesystem/provider failures at the coordinated-copy
+    /// boundary. The injected NSError values model failure classes; they are
+    /// not claimed to be spontaneous errors emitted by iOS.
+    private func testTaskRestoreCoordinationErrorPreservesSource(
+        domain: String,
+        code: Int,
+        label: String,
+        removeSourceBeforeThrow: Bool = false
+    ) async throws -> String {
+        let (container, context) = try makeIsolatedStore()
+        _ = container
+
+        let fileManager = FileManager.default
+        guard let attachmentsDirectory = TaskAttachment.attachmentsDirectory,
+              let trashDirectory = TaskAttachment.trashDirectory else {
+            throw DiagnosticFailure.assertion("Directory locali TaskAttachments o Trash non disponibili.")
+        }
+
+        let token = UUID().uuidString
+        let relativePath = "diagnostics-coordination-matrix-\(token).txt"
+        let trashFileName = "diagnostics-coordination-matrix-\(token).txt"
+        let destinationURL = attachmentsDirectory.appendingPathComponent(relativePath)
+        let trashURL = trashDirectory.appendingPathComponent(trashFileName)
+        let payload = Data("synthetic coordination matrix \(token)".utf8)
+
+        let taskID = UUID()
+        let deletedTask = DeletedItem(type: "task")
+        deletedTask.taskID = taskID
+        deletedTask.title = "DEBUG-ONLY coordination matrix \(token)"
+
+        let deletedAttachment = DeletedItem(type: "attachment")
+        deletedAttachment.taskID = taskID
+        deletedAttachment.fileName = relativePath
+        deletedAttachment.relativePath = relativePath
+        deletedAttachment.trashFileName = trashFileName
+
+        let deletedTaskID = deletedTask.id
+        let deletedAttachmentID = deletedAttachment.id
+        let injectedError = NSError(
+            domain: domain,
+            code: code,
+            userInfo: [NSLocalizedDescriptionKey: "Injected \(label) failure"]
+        )
+
+        DeletedItemRestoreTestingHooks.downloadAvailability = { _ in true }
+        DeletedItemRestoreTestingHooks.coordinatedCopy = { source, _ in
+            if removeSourceBeforeThrow {
+                try fileManager.removeItem(at: source)
+            }
+            throw injectedError
+        }
+        defer {
+            DeletedItemRestoreTestingHooks.downloadAvailability = nil
+            DeletedItemRestoreTestingHooks.coordinatedCopy = nil
+            try? fileManager.removeItem(at: destinationURL)
+            try? fileManager.removeItem(at: trashURL)
+            for id in [deletedTaskID, deletedAttachmentID] {
+                if let item = try? context.fetch(
+                    FetchDescriptor<DeletedItem>(predicate: #Predicate { $0.id == id })
+                ).first {
+                    context.delete(item)
+                }
+            }
+            if let task = try? context.fetch(
+                FetchDescriptor<TodoTask>(predicate: #Predicate { $0.id == taskID })
+            ).first {
+                context.delete(task)
+            }
+            for attachment in (try? context.fetch(FetchDescriptor<TaskAttachment>())) ?? []
+                where attachment.relativePath == relativePath {
+                context.delete(attachment)
+            }
+            try? context.save()
+        }
+
+        try fileManager.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: trashDirectory, withIntermediateDirectories: true)
+        guard !fileManager.fileExists(atPath: destinationURL.path),
+              !fileManager.fileExists(atPath: trashURL.path) else {
+            throw DiagnosticFailure.assertion("Collisione inattesa nei percorsi del test \(label).")
+        }
+        try payload.write(to: trashURL, options: .atomic)
+
+        context.insert(deletedTask)
+        context.insert(deletedAttachment)
+        try context.save()
+
+        let result = await deletedTask.restoreWithResultAsync(in: context)
+        let taskAbsent = try context.fetch(
+            FetchDescriptor<TodoTask>(predicate: #Predicate { $0.id == taskID })
+        ).isEmpty
+        let deletedRecords = try context.fetch(FetchDescriptor<DeletedItem>()).filter {
+            $0.taskID == taskID
+        }
+        let attachmentModels = try context.fetch(FetchDescriptor<TaskAttachment>()).filter {
+            $0.relativePath == relativePath
+        }
+        let sourcePreserved = removeSourceBeforeThrow
+            ? !fileManager.fileExists(atPath: trashURL.path)
+            : (try? Data(contentsOf: trashURL)) == payload
+        let destinationAbsent = !fileManager.fileExists(atPath: destinationURL.path)
+
+        guard case .attachmentUnavailable = result,
+              taskAbsent,
+              deletedRecords.count == 2,
+              attachmentModels.isEmpty,
+              sourcePreserved,
+              destinationAbsent else {
+            throw DiagnosticFailure.assertion(
+                "Errore \(label): result=\(result), taskAbsent=\(taskAbsent), deletedRecords=\(deletedRecords.count), models=\(attachmentModels.count), sourceState=\(sourcePreserved), destinationAbsent=\(destinationAbsent)."
+            )
+        }
+
+        return "Errore \(label) iniettato al confine della copia coordinata: restore rifiutato, task non creato, entrambi i record Recently Deleted conservati, nessun modello allegato o file di destinazione parziale. Stato della sorgente verificato."
     }
 
     /// The first File Provider availability check fails; the next succeeds.

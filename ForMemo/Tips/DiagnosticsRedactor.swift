@@ -267,11 +267,11 @@ private extension DiagnosticsRedactor {
 
         let replacements: [(String, String)] = [
             (
-                #"/(?:private/)?var/mobile/Containers/Data/Application/[A-Fa-f0-9-]{36}(?:/[^\r\n]*)?"#,
+                #"/(?:private/)?var/mobile/Containers/Data/Application/[A-Fa-f0-9-]{36}"#,
                 "/[App Sandbox]"
             ),
             (
-                #"/(?:private/)?var/mobile/Containers/Shared/AppGroup/[A-Fa-f0-9-]{36}(?:/[^\r\n]*)?"#,
+                #"/(?:private/)?var/mobile/Containers/Shared/AppGroup/[A-Fa-f0-9-]{36}"#,
                 "/[App Group]"
             )
         ]
@@ -299,9 +299,9 @@ private extension DiagnosticsRedactor {
 
         let replacements: [(String, String)] = [
 
-            ("/Library/Mobile Documents/", "/[Mobile Documents]/"),
+            ("/Library/Mobile Documents/", "/Mobile Documents/"),
 
-            ("/Library/GroupContainersAlias/", "/[App Group]/"),
+            ("/Library/GroupContainersAlias/", "/GroupContainersAlias/"),
 
             ("/Library/Containers/", "/[Sandbox]/")
 
@@ -316,7 +316,7 @@ private extension DiagnosticsRedactor {
 
         }
 
-        let pattern = #"/Users/[^/]+(?:/[^\r\n]*)?"#
+        let pattern = #"/Users/[^/]+"#
 
         if let regex = try? NSRegularExpression(
             pattern: pattern
