@@ -25,6 +25,8 @@ enum DiagnosticsRedactor {
         result = redactKnownLocations(in: result)
         result = redactBundleIdentifiers(in: result)
         result = redactSensitiveDiagnosticFields(in: result)
+        result = redactEmailAddresses(in: result)
+        result = redactSecrets(in: result)
         result = redactUUIDs(in: result)
         result = removeEncodedFilenameRecords(in: result)
 
@@ -39,11 +41,44 @@ enum DiagnosticsRedactor {
 
         return result
     }
+
+    // Standard diagnostics use an allowlist, not heuristic redaction. This is
+    // intentionally restrictive: unknown and free-form messages are discarded.
+    static func isStandardSafeMessage(_ message: String) -> Bool {
+        let approvedPatterns = [
+            #"^🔔\s*🔔\s*🔔\s*🔔\s*AlarmKit alarms: [0-9]+$"#,
+            #"^\s*AlarmKit total: [0-9]+$"#,
+            #"^🔔 Pending notifications: [0-9]+$"#,
+            #"^\s*(Global|Reminder|Deadline|Alarm badge|Snooze|Manual snooze|Documents|Other): [0-9]+$"#,
+            #"^⏱️ (Open|Completed) Tasks fetchCount: [0-9]+(?:\.[0-9]+)? s$"#,
+            #"^📊 (Open|Completed) Tasks: [0-9]+$"#,
+            #"^🚀 Diagnostics initialized$"#,
+            #"^⚠️ Previous session terminated unexpectedly$"#
+        ]
+        return approvedPatterns.contains { message.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    static func standardSafeReport(_ text: String) -> String {
+        let linePattern = try? NSRegularExpression(
+            pattern: #"^\[[^\]\r\n]+\] \[v[^\]\r\n]+\] (.+)$"#
+        )
+        guard let linePattern else { return "" }
+
+        return text.components(separatedBy: .newlines).compactMap { line in
+            let range = NSRange(line.startIndex..., in: line)
+            guard let match = linePattern.firstMatch(in: line, range: range),
+                  let messageRange = Range(match.range(at: 1), in: line) else {
+                return nil
+            }
+            let message = String(line[messageRange])
+            return isStandardSafeMessage(message) ? line : nil
+        }.joined(separator: "\n")
+    }
     
     private static func redactSensitiveDiagnosticFields(
         in text: String
     ) -> String {
-        let fields = #"(?im)((?<!APP )\b(?:relativePath|filePath|fileURL|originalName|filename|fileName|attachmentID|taskID|attachment|task|reason|details|last\s*event|session(?:ID)?)\s*[:=]\s*)[^\r\n]*"#
+        let fields = #"(?im)((?<!APP )\b(?:relativePath|filePath|fileURL|originalName|filename|fileName|attachmentID|taskID|recordName|zoneName|attachment|task|reason|details|errorDescription|localizedDescription|error|last\s*event|session(?:ID)?|email|phone|address)\s*[:=]\s*)[^\r\n]*"#
         guard let regex = try? NSRegularExpression(pattern: fields) else {
             return text
         }
@@ -52,6 +87,37 @@ enum DiagnosticsRedactor {
             range: NSRange(text.startIndex..., in: text),
             withTemplate: "$1[redacted]"
         )
+    }
+
+    private static func redactEmailAddresses(in text: String) -> String {
+        let pattern = #"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return text
+        }
+        return regex.stringByReplacingMatches(
+            in: text,
+            range: NSRange(text.startIndex..., in: text),
+            withTemplate: "[email]"
+        )
+    }
+
+    private static func redactSecrets(in text: String) -> String {
+        let patterns = [
+            #"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*"#,
+            #"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|passwd|secret|cookie)\s*[:=]\s*[^,;\s]+"#
+        ]
+        var result = text
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else {
+                continue
+            }
+            result = regex.stringByReplacingMatches(
+                in: result,
+                range: NSRange(result.startIndex..., in: result),
+                withTemplate: "[redacted]"
+            )
+        }
+        return result
     }
 
     private static func redactUUIDs(in text: String) -> String {
@@ -105,7 +171,7 @@ enum DiagnosticsRedactor {
     }
     
     private static let knownFileNameRegex = try? NSRegularExpression(
-        pattern: #"[^\s/]+\.(jpg|jpeg|png|heic|heif|gif|webp|tif|tiff|pdf|doc|docx|pages|xls|xlsx|numbers|csv|zip|txt|rtf|md|json|xml|plist|sqlite|db|m4a|mp3|aac|wav|caf|mov|mp4|m4v)\b"#,
+        pattern: #"[^\s/]+\.(jpg|jpeg|png|heic|heif|gif|webp|tif|tiff|pdf|doc|docx|pages|xls|xlsx|numbers|csv|zip|txt|rtf|md|json|xml|plist|sqlite|db|m4a|mp3|aac|wav|caf|mov|mp4|m4v|fmtrip|ics|vcf|key|pem|cer|p12|mobileprovision|log)\b"#,
         options: [.caseInsensitive]
     )
     
@@ -250,7 +316,7 @@ private extension DiagnosticsRedactor {
 
         }
 
-        let pattern = #"/Users/[^/]+"#
+        let pattern = #"/Users/[^/]+(?:/[^\r\n]*)?"#
 
         if let regex = try? NSRegularExpression(
             pattern: pattern

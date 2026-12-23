@@ -415,10 +415,14 @@ enum DebugLog {
             }
 
             let original = String(decoding: data, as: UTF8.self)
-            let sanitized = DiagnosticsRedactor.redact(original)
+            let redacted = DiagnosticsRedactor.redact(original)
+            // Standard mode is fail-closed: only explicitly approved aggregate
+            // diagnostic lines survive. Unknown or free-form content is omitted.
+            let sanitized = DiagnosticsConfiguration.currentProfile == .standard
+                ? DiagnosticsRedactor.standardSafeReport(redacted)
+                : redacted
 
-            // Migrate legacy entries so sensitive diagnostic data is not retained
-            // in the source log after it has been reviewed.
+            // Remove legacy or non-approved content from the on-device source log.
             if sanitized != original {
                 try? sanitized.write(
                     to: logURL,
@@ -426,21 +430,22 @@ enum DebugLog {
                     encoding: .utf8
                 )
             }
-
             return sanitized
         }
     }
 
     static func makeSanitizedExportURL(content: String) -> URL? {
-        guard !content.isEmpty else {
+        let safeContent = DiagnosticsConfiguration.currentProfile == .standard
+            ? DiagnosticsRedactor.standardSafeReport(content)
+            : DiagnosticsRedactor.redact(content)
+        guard !safeContent.isEmpty else {
             return nil
         }
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ForMemoDiagnostics-\(UUID().uuidString).log")
-
         do {
-            try content.write(to: url, atomically: true, encoding: .utf8)
+            try safeContent.write(to: url, atomically: true, encoding: .utf8)
             return url
         } catch {
             return nil
@@ -455,6 +460,10 @@ enum DebugLog {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         
         let sanitizedMessage = DiagnosticsRedactor.redact(message)
+        if DiagnosticsConfiguration.currentProfile == .standard,
+           !DiagnosticsRedactor.isStandardSafeMessage(sanitizedMessage) {
+            return
+        }
 
         let line = "[\(timestamp)] [v\(version) (\(build))] \(sanitizedMessage)\n"
         
@@ -713,14 +722,16 @@ enum DebugLog {
         var resolvedCount = 0
         var availableCount = 0
 
+        var localCount = 0
         var cloudCount = 0
         var legacyCount = 0
         var trashCount = 0
 
         var missingCount = 0
         var nilURLCount = 0
+        var fetchSucceeded = false
 
-        var databaseFiles = Set<String>()
+        var localDatabaseFiles = Set<String>()
     }
     
     
@@ -731,6 +742,7 @@ enum DebugLog {
         var assets = 0
 
         var orphanAssets = 0
+        var fetchSucceeded = false
 
         var filesWithoutRecord = 0
 
@@ -747,9 +759,10 @@ enum DebugLog {
 
         var totalAssets = 0
         var orphanAssets = 0
+        var fetchSucceeded = false
 
-        var filesWithoutRecord = 0
-        var recordsWithoutFile = 0
+        var filesWithoutRecord: Int? = nil
+        var recordsWithoutFile: Int? = nil
 
         var duplicateLogoReferences = 0
         var duplicateAssetReferences = 0
@@ -818,34 +831,30 @@ enum DebugLog {
         forensic("📊 ATTACHMENT DATABASE ANALYSIS")
         forensic("══════════════════════════════════════════")
 
-        let taskDescriptor = FetchDescriptor<TodoTask>(
-            predicate: #Predicate {
-                !$0.isCompleted
-            }
-        )
-
-        let activeTasks = (try? context.fetch(taskDescriptor)) ?? []
-
-        result.attachments = activeTasks.flatMap {
-            $0.attachments ?? []
-        }
-        
-        guard !result.attachments.isEmpty else {
-            forensic("Active tasks: \(activeTasks.count)")
-            forensic("Attachment records (active tasks): 0")
+        // Completed tasks retain their attachments too; excluding them could
+        // misclassify valid files as orphaned or make the database scan incomplete.
+        let allTasks: [TodoTask]
+        do {
+            allTasks = try context.fetch(FetchDescriptor<TodoTask>())
+            result.fetchSucceeded = true
+        } catch {
+            forensic("Task attachment analysis unavailable: task fetch failed")
             return result
         }
 
-        forensic("Active tasks: \(activeTasks.count)")
-        forensic("Attachment records (active tasks): \(result.attachments.count)")
+        result.attachments = allTasks.flatMap { $0.attachments ?? [] }
+        forensic("Tasks scanned: \(allTasks.count)")
+        forensic("Attachment records (all tasks): \(result.attachments.count)")
+
+        guard !result.attachments.isEmpty else {
+            return result
+        }
 
         if DiagnosticsOptions.attachmentIntegrity {
             forensic("Per-record attachment metadata omitted for privacy")
         }
 
         for attachment in result.attachments {
-
-            result.databaseFiles.insert(attachment.relativePath)
 
             if attachment.isActuallyAvailable {
                 result.availableCount += 1
@@ -865,20 +874,29 @@ enum DebugLog {
                 result.missingCount += 1
             }
 
-            let path = fileURL.path
+            let path = fileURL.standardizedFileURL.path
 
-            if path.hasPrefix(env.cloudAttachments?.path ?? "") {
+            if let localDirectory = TaskAttachment.attachmentsDirectory,
+               path.hasPrefix(localDirectory.standardizedFileURL.path + "/") {
+
+                forensic("📎 resolved = Local Canonical Attachments")
+                result.localCount += 1
+                result.localDatabaseFiles.insert(fileURL.lastPathComponent)
+
+            } else if let cloudDirectory = env.cloudAttachments,
+                      path.hasPrefix(cloudDirectory.standardizedFileURL.path + "/") {
 
                 forensic("📎 resolved = Cloud Attachments")
                 result.cloudCount += 1
 
-            } else if path.hasPrefix(env.legacyAttachments?.path ?? "") {
+            } else if let legacyDirectory = env.legacyAttachments,
+                      path.hasPrefix(legacyDirectory.standardizedFileURL.path + "/") {
 
                 forensic("📎 resolved = Legacy Attachments")
                 result.legacyCount += 1
 
-            } else if path.hasPrefix(env.cloudTrash?.path ?? "") ||
-                        path.hasPrefix(env.legacyTrash?.path ?? "") {
+            } else if (env.cloudTrash.map { path.hasPrefix($0.standardizedFileURL.path + "/") } ?? false) ||
+                      (env.legacyTrash.map { path.hasPrefix($0.standardizedFileURL.path + "/") } ?? false) {
 
                 forensic("📎 resolved = Trash")
                 result.trashCount += 1
@@ -901,6 +919,7 @@ enum DebugLog {
             forensic("Records: \(result.attachments.count)")
             forensic("Resolved URLs: \(result.resolvedCount)")
             forensic("Available: \(result.availableCount)")
+            forensic("Local canonical: \(result.localCount)")
             forensic("Cloud: \(result.cloudCount)")
             forensic("Legacy: \(result.legacyCount)")
             forensic("Trash: \(result.trashCount)")
@@ -926,11 +945,15 @@ enum DebugLog {
         let documentDescriptor = FetchDescriptor<DocumentItem>()
         let assetDescriptor = FetchDescriptor<DocumentAsset>()
 
-        let documents =
-            (try? context.fetch(documentDescriptor)) ?? []
-
-        let assets =
-            (try? context.fetch(assetDescriptor)) ?? []
+        let documents: [DocumentItem]
+        let assets: [DocumentAsset]
+        do {
+            documents = try context.fetch(documentDescriptor)
+            assets = try context.fetch(assetDescriptor)
+            result.fetchSucceeded = true
+        } catch {
+            return result
+        }
 
         result.documents = documents.count
         result.assets = assets.count
@@ -993,11 +1016,15 @@ enum DebugLog {
 
         let assetDescriptor = FetchDescriptor<WalletAsset>()
 
-        let cards =
-            (try? context.fetch(cardDescriptor)) ?? []
-
-        let assets =
-            (try? context.fetch(assetDescriptor)) ?? []
+        let cards: [LoyaltyCard]
+        let assets: [WalletAsset]
+        do {
+            cards = try context.fetch(cardDescriptor)
+            assets = try context.fetch(assetDescriptor)
+            result.fetchSucceeded = true
+        } catch {
+            return result
+        }
         
         let assetsByCard = Dictionary(
             grouping: assets
@@ -1054,44 +1081,104 @@ enum DebugLog {
             }.count
         let fm = FileManager.default
 
-        result.recordsWithoutFile =
-            assets.filter {
-
-                guard
-                    let directory = WalletAssetStore.assetsDirectory
-                else {
-                    return true
-                }
-
-                let url = directory.appendingPathComponent(
-                    $0.relativePath
-                )
-
-                return !fm.fileExists(
-                    atPath: url.path
-                )
-
-            }.count
-        
-        if let directory = WalletAssetStore.assetsDirectory,
-           let files = try? fm.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: nil
-           ) {
-
-            let databaseFiles = Set(
-                assets.map(\.relativePath)
-            )
-
-            result.filesWithoutRecord =
-                files.filter {
-                    !databaseFiles.contains(
-                        $0.lastPathComponent
-                    )
-                }.count
+        let cloudContainer = fm.url(
+            forUbiquityContainerIdentifier: "iCloud.corradini.armando.NewTask"
+        )
+        guard let cloudContainer else {
+            // Without the iCloud container, a remote asset cannot safely be
+            // classified as missing. Keep both filesystem conclusions unevaluated.
+            return result
         }
-        
-        
+
+        // Match the production resolver: it checks canonical, conflict and legacy
+        // directories. A missing result is meaningful only while the iCloud
+        // container is available for inspection.
+        result.recordsWithoutFile = assets.filter { asset in
+            let relativePath = asset.relativePath
+            // Validate before calling the production resolver: its rejection log
+            // includes the rejected value, which must not enter system diagnostics.
+            guard !relativePath.isEmpty,
+                  !relativePath.contains("/"),
+                  !relativePath.contains("\\"),
+                  relativePath != ".",
+                  relativePath != "..",
+                  let url = WalletAssetStore.fileURL(relativePath: relativePath) else {
+                return true
+            }
+            return !fm.fileExists(atPath: url.path)
+        }.count
+
+        var directories: [URL] = []
+        if let canonical = WalletAssetStore.assetsDirectory {
+            directories.append(canonical)
+        }
+        let documents = cloudContainer.appendingPathComponent("Documents", isDirectory: true)
+        do {
+            let items = try fm.contentsOfDirectory(
+                at: documents,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            )
+            directories.append(contentsOf: items.filter { directory in
+                guard (try? directory.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else {
+                    return false
+                }
+                let name = directory.lastPathComponent
+                return name == "WalletAssets" || name.hasPrefix("WalletAssets ")
+            })
+        } catch {
+            result.filesWithoutRecord = nil
+            return result
+        }
+        if let localDocuments = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let legacy = localDocuments.appendingPathComponent("WalletAssets", isDirectory: true)
+            if fm.fileExists(atPath: legacy.path) {
+                directories.append(legacy)
+            }
+        }
+
+        var uniqueDirectories: [URL] = []
+        var seenPaths = Set<String>()
+        for directory in directories {
+            if seenPaths.insert(directory.standardizedFileURL.path).inserted {
+                uniqueDirectories.append(directory)
+            }
+        }
+
+        var enumeratedFilePaths = Set<String>()
+        for directory in uniqueDirectories {
+            do {
+                let files = try fm.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: [.isRegularFileKey],
+                    options: [.skipsHiddenFiles]
+                )
+                for file in files {
+                    if (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                        enumeratedFilePaths.insert(file.standardizedFileURL.path)
+                    }
+                }
+            } catch {
+                result.filesWithoutRecord = nil
+                return result
+            }
+        }
+
+        let referencedFilePaths = Set(assets.compactMap { asset -> String? in
+            let relativePath = asset.relativePath
+            guard !relativePath.isEmpty,
+                  !relativePath.contains("/"),
+                  !relativePath.contains("\\"),
+                  relativePath != ".",
+                  relativePath != "..",
+                  let url = WalletAssetStore.fileURL(relativePath: relativePath),
+                  fm.fileExists(atPath: url.path) else {
+                return nil
+            }
+            return url.standardizedFileURL.path
+        })
+        result.filesWithoutRecord = enumeratedFilePaths.subtracting(referencedFilePaths).count
+
         return result
     }
     
@@ -1103,14 +1190,16 @@ enum DebugLog {
               DiagnosticsOptions.filesystemEnumeration else {
             return
         }
+        guard analysis.fetchSucceeded else {
+            write("Attachment database analysis unavailable; filesystem comparison skipped")
+            return
+        }
 
         forensic("")
         forensic("══════════════════════════════════════════")
 
         write("📂 DATABASE ↔ FILESYSTEM CHECK")
         write("══════════════════════════════════════════")
-
-        let databaseFiles = analysis.databaseFiles
 
         write("")
         write("════════════════════════════════════")
@@ -1130,15 +1219,11 @@ enum DebugLog {
         }
 
         write("cloudAttachmentsDirectory:")
-
-        if TaskAttachment.attachmentsDirectory != nil {
-
+        if let cloudDirectory = env.cloudAttachments,
+           env.fm.fileExists(atPath: cloudDirectory.path) {
             write("Available")
-
         } else {
-
-            write("Missing")
-
+            write("Missing or unavailable")
         }
 
         guard
@@ -1148,61 +1233,41 @@ enum DebugLog {
                 includingPropertiesForKeys: [.fileSizeKey]
             )
         else {
-
-            write("Unable to enumerate attachmentsDirectory")
+            write("Unable to enumerate local canonical attachmentsDirectory")
+            write("Missing files across all resolved locations: \(analysis.missingCount)")
             return
-
         }
-        
-        
-        
-        write("Files found in attachmentsDirectory: \(files.count)")
 
+        write("Files found in local canonical attachmentsDirectory: \(files.count)")
         let filesystemFiles = Set(files.map(\.lastPathComponent))
+        let missingLocalFiles = analysis.localDatabaseFiles.subtracting(filesystemFiles)
+        let orphanFiles = filesystemFiles.subtracting(analysis.localDatabaseFiles)
 
-        let missingFiles = databaseFiles.subtracting(filesystemFiles)
-        let orphanFiles = filesystemFiles.subtracting(databaseFiles)
-
-        write("Database files: \(databaseFiles.count)")
-        write("Filesystem files: \(filesystemFiles.count)")
-        write("Missing files: \(missingFiles.count)")
-        write("Orphan files: \(orphanFiles.count)")
-
-        if !missingFiles.isEmpty {
-
-            write("❌ Missing Files: \(missingFiles.count)")
-
-        }
-
-        if !orphanFiles.isEmpty {
-
-            write("⚠️ Orphan Files: \(orphanFiles.count)")
-
-        }
+        write("Database files resolved to local canonical directory: \(analysis.localDatabaseFiles.count)")
+        write("Filesystem files in local canonical directory: \(filesystemFiles.count)")
+        write("Missing files across all resolved locations: \(analysis.missingCount)")
+        write("Missing local canonical files: \(missingLocalFiles.count)")
+        write("Orphan files in local canonical directory: \(orphanFiles.count)")
 
         let totalSize = files.reduce(Int64.zero) { partial, url in
-
-            let size = (try? url.resourceValues(
-                forKeys: [.fileSizeKey]
-            ).fileSize) ?? 0
-
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             return partial + Int64(size)
-
         }
-
         let sizeMB = Double(totalSize) / 1_048_576
-
         write("📎 Attachment Files: \(files.count)")
         write("📎 Attachment Size: \(String(format: "%.1f", sizeMB)) MB")
-        
     }
-    
+
     private static func writeDocumentAssetsDiagnostics(
         _ analysis: DocumentAssetsAnalysis
     ) {
 
         guard isEnabled,
               DiagnosticsOptions.attachmentDatabase else {
+            return
+        }
+        guard analysis.fetchSucceeded else {
+            forensic("Document asset analysis unavailable: database fetch failed")
             return
         }
 
@@ -1226,6 +1291,10 @@ enum DebugLog {
               DiagnosticsOptions.attachmentDatabase else {
             return
         }
+        guard analysis.fetchSucceeded else {
+            forensic("Wallet asset analysis unavailable: database fetch failed")
+            return
+        }
 
         forensic("")
         forensic("══════════════════════════════════════════")
@@ -1238,8 +1307,8 @@ enum DebugLog {
         forensic("Gallery Images: \(analysis.galleryImages)")
         forensic("Total Images: \(analysis.totalAssets)")
         forensic("Orphan Assets: \(analysis.orphanAssets)")
-        forensic("Files without record: \(analysis.filesWithoutRecord)")
-        forensic("Records without file: \(analysis.recordsWithoutFile)")
+        forensic("Files without record: \(analysis.filesWithoutRecord.map { String($0) } ?? "Not evaluated (iCloud/filesystem unavailable)")")
+        forensic("Records without file: \(analysis.recordsWithoutFile.map { String($0) } ?? "Not evaluated (iCloud unavailable)")")
         forensic("Duplicate Logo References: \(analysis.duplicateLogoReferences)")
         forensic("Duplicate Asset References: \(analysis.duplicateAssetReferences)")
     }
@@ -1454,7 +1523,9 @@ enum DebugLog {
             environment: env
         )
 
-        writeSystemEventHistory()
+        if DiagnosticsConfiguration.currentProfile != .standard {
+            writeSystemEventHistory()
+        }
     }
 
     private static func writeSystemEventHistory() {

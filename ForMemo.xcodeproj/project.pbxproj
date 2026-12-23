@@ -644,7 +644,11 @@
 				1CFE8F0D3085631B00915A76 /* WidgetKit.framework in Frameworks */,
 			);
 		};
-		A10000000000000000000004 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -1156,7 +1160,8 @@
 				A10000000000000000000004 /* Frameworks */,
 				A10000000000000000000005 /* Resources */,
 			);
-			buildRules = ();
+			buildRules = (
+			);
 			dependencies = (
 				A10000000000000000000002 /* PBXTargetDependency */,
 			);
@@ -1298,7 +1303,11 @@
 				1CFE8F3F3086352900915A76 /* Localizable.xcstrings in Resources */,
 			);
 		};
-		A10000000000000000000005 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000005 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -1520,7 +1529,11 @@
 				1CA7F729309C957F008375D8 /* TaskWidgetSnapshot.swift in Sources */,
 			);
 		};
-		A10000000000000000000003 /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
