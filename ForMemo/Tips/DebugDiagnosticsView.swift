@@ -22,7 +22,40 @@ struct DebugDiagnosticsView: View {
     @State private var currentReportIsComplete = false
     @State private var currentTestTitle: String?
     @State private var showPersistenceFailureConfirmation = false
-    @State private var showPersistenceFailurePreparedAlert = false
+    @State private var presentedDiagnosticAlert: DiagnosticScreenAlert?
+
+    private enum DiagnosticScreenAlert: Identifiable {
+        case cloudKitSchemaReminder
+        case persistenceFailurePrepared
+        case reportExportFailure(String)
+
+        var id: String {
+            switch self {
+            case .cloudKitSchemaReminder: return "cloudKitSchemaReminder"
+            case .persistenceFailurePrepared: return "persistenceFailurePrepared"
+            case .reportExportFailure: return "reportExportFailure"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .cloudKitSchemaReminder: return "CloudKit Development schema"
+            case .persistenceFailurePrepared: return "Test di recupero preparato"
+            case .reportExportFailure: return "Impossibile creare il rapporto"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .cloudKitSchemaReminder:
+                return "Promemoria: prima di distribuire lo schema CloudKit Development in Production, elimina il record type ForMemoDiagnosticProbe dall'ambiente Development. Non eseguire nuovamente i test CloudKit Development prima della distribuzione."
+            case .persistenceFailurePrepared:
+                return "Chiudi completamente ForMemo e riaprila. Dovrebbe apparire la schermata di recupero SwiftData. Tocca Riprova per verificare che l’inizializzazione successiva riesca."
+            case .reportExportFailure(let detail):
+                return detail
+            }
+        }
+    }
 
     private static let persistenceFailureDebugKey =
         "ForMemo.Debug.FailNextPersistenceInitialization"
@@ -158,7 +191,7 @@ struct DebugDiagnosticsView: View {
                     forKey: Self.persistenceFailureDebugKey
                 )
                 DebugLog.write("DEBUG: one-shot SwiftData startup failure armed")
-                showPersistenceFailurePreparedAlert = true
+                presentedDiagnosticAlert = .persistenceFailurePrepared
             }
             Button("Annulla", role: .cancel) {}
         } message: {
@@ -166,20 +199,12 @@ struct DebugDiagnosticsView: View {
                 "Il prossimo tentativo di inizializzazione SwiftData fallirà intenzionalmente una sola volta. L’app dovrà essere chiusa completamente e riaperta. Non vengono eliminati né modificati dati."
             )
         }
-        .alert("Test di recupero preparato", isPresented: $showPersistenceFailurePreparedAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(
-                "Chiudi completamente ForMemo e riaprila. Dovrebbe apparire la schermata di recupero SwiftData. Tocca Riprova per verificare che l’inizializzazione successiva riesca."
+        .alert(item: $presentedDiagnosticAlert) { alert in
+            Alert(
+                title: Text(alert.title),
+                message: Text(alert.message),
+                dismissButton: .default(Text("OK"))
             )
-        }
-        .alert("Impossibile creare il rapporto", isPresented: Binding(
-            get: { reportExportError != nil },
-            set: { if !$0 { reportExportError = nil } }
-        )) {
-            Button("OK", role: .cancel) { reportExportError = nil }
-        } message: {
-            Text(reportExportError ?? "Errore sconosciuto.")
         }
 
     }
@@ -237,6 +262,7 @@ struct DebugDiagnosticsView: View {
             shareReport = ShareableDiagnosticReport(url: url)
         } catch {
             reportExportError = error.localizedDescription
+            presentedDiagnosticAlert = .reportExportFailure(error.localizedDescription)
         }
     }
 
@@ -249,6 +275,7 @@ struct DebugDiagnosticsView: View {
         defer {
             isRunning = false
             currentTestTitle = nil
+            presentedDiagnosticAlert = .cloudKitSchemaReminder
         }
 
         await performIsolatedTests()
