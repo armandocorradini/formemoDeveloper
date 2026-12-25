@@ -53,11 +53,21 @@ enum DiagnosticsRedactor {
             #"^⏱️ (Open|Completed) Tasks fetchCount: [0-9]+(?:\.[0-9]+)? s$"#,
             #"^📊 (Open|Completed) Tasks: [0-9]+$"#,
             #"^🚀 Diagnostics initialized$"#,
-            #"^⚠️ Previous session terminated unexpectedly$"#
+            #"^⚠️ Previous session terminated unexpectedly$"#,
+            #"^(Cards|Tickets|Logo Images|Gallery Images|Total Images|Orphan Assets|Duplicate Logo References|Duplicate Asset References): [0-9]+$"#,
+            #"^(Files without record|Records without file): (?:[0-9]+|Not evaluated(?: \([A-Za-z /-]+\))?)$"#,
+            #"^WalletAssets files — (local Documents|iCloud canonical|iCloud conflict folders): (?:[0-9]+|Not evaluated)$"#,
+            #"^WalletAssets (unique filenames|physical file copies) across folders: (?:[0-9]+|Not evaluated)$"#,
+            #"^Unmatched files — (local Documents|iCloud canonical|iCloud conflict folders): (?:[0-9]+|Not evaluated)$"#,
+            #"^Legacy LoyaltyCardLogos files: (?:[0-9]+|Not evaluated)$"#
         ]
-        return approvedPatterns.contains { message.range(of: $0, options: .regularExpression) != nil }
+        return approvedPatterns.contains {
+            message.range(of: $0, options: .regularExpression) != nil
+        }
     }
 
+    /// Returns only explicitly approved aggregate messages. Timestamps, app paths,
+    /// identifiers and every unknown/free-form diagnostic line are discarded.
     static func standardSafeReport(_ text: String) -> String {
         let linePattern = try? NSRegularExpression(
             pattern: #"^\[[^\]\r\n]+\] \[v[^\]\r\n]+\] (.+)$"#
@@ -66,15 +76,19 @@ enum DiagnosticsRedactor {
 
         return text.components(separatedBy: .newlines).compactMap { line in
             let range = NSRange(line.startIndex..., in: line)
-            guard let match = linePattern.firstMatch(in: line, range: range),
-                  let messageRange = Range(match.range(at: 1), in: line) else {
-                return nil
+            let message: String
+            if let match = linePattern.firstMatch(in: line, range: range),
+               let messageRange = Range(match.range(at: 1), in: line) {
+                message = String(line[messageRange])
+            } else {
+                // Also accept already-filtered messages when the export stage
+                // applies the allowlist a second time.
+                message = line
             }
-            let message = String(line[messageRange])
-            return isStandardSafeMessage(message) ? line : nil
+            return isStandardSafeMessage(message) ? message : nil
         }.joined(separator: "\n")
     }
-    
+
     private static func redactSensitiveDiagnosticFields(
         in text: String
     ) -> String {

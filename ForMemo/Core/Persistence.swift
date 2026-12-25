@@ -101,6 +101,52 @@ enum Persistence {
 
         return selectedStoreURL() == appGroupURL
     }
+
+    /// Privacy-safe App Group filesystem snapshot.
+    /// Exposes aggregate state only; never returns or logs paths or filenames.
+    static var diagnosticsAppGroupSnapshot: (
+        containerAvailable: Bool,
+        rootItemCount: Int?,
+        storeExists: Bool,
+        storeSize: Int64?,
+        walExists: Bool,
+        shmExists: Bool,
+        markerExists: Bool
+    ) {
+        let fm = FileManager.default
+
+        guard let rootURL = fm.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroupIdentifier
+        ) else {
+            return (false, nil, false, nil, false, false, false)
+        }
+
+        let storeURL = rootURL.appendingPathComponent("local.store")
+        let walURL = rootURL.appendingPathComponent("local.store-wal")
+        let shmURL = rootURL.appendingPathComponent("local.store-shm")
+        let markerURL = rootURL.appendingPathComponent(".migration-completed")
+
+        let storeExists = fm.fileExists(atPath: storeURL.path)
+        let storeAttributes: [FileAttributeKey: Any]? = storeExists
+            ? try? fm.attributesOfItem(atPath: storeURL.path)
+            : nil
+        let storeSize = (storeAttributes?[.size] as? NSNumber)?.int64Value
+
+        let rootItemCount = try? fm.contentsOfDirectory(
+            at: rootURL,
+            includingPropertiesForKeys: nil
+        ).count
+
+        return (
+            true,
+            rootItemCount,
+            storeExists,
+            storeSize,
+            fm.fileExists(atPath: walURL.path),
+            fm.fileExists(atPath: shmURL.path),
+            fm.fileExists(atPath: markerURL.path)
+        )
+    }
     
     static let schema = Schema([
         TodoTask.self,

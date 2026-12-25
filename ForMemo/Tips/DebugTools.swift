@@ -415,29 +415,14 @@ enum DebugLog {
             }
 
             let original = String(decoding: data, as: UTF8.self)
-            let redacted = DiagnosticsRedactor.redact(original)
-            // Standard mode is fail-closed: only explicitly approved aggregate
-            // diagnostic lines survive. Unknown or free-form content is omitted.
-            let sanitized = DiagnosticsConfiguration.currentProfile == .standard
-                ? DiagnosticsRedactor.standardSafeReport(redacted)
-                : redacted
-
-            // Remove legacy or non-approved content from the on-device source log.
-            if sanitized != original {
-                try? sanitized.write(
-                    to: logURL,
-                    atomically: true,
-                    encoding: .utf8
-                )
-            }
-            return sanitized
+            // Preview is always fail-closed, regardless of the diagnostic profile.
+            // Keep the original local log intact; only the preview/export is filtered.
+            return DiagnosticsRedactor.standardSafeReport(original)
         }
     }
 
     static func makeSanitizedExportURL(content: String) -> URL? {
-        let safeContent = DiagnosticsConfiguration.currentProfile == .standard
-            ? DiagnosticsRedactor.standardSafeReport(content)
-            : DiagnosticsRedactor.redact(content)
+        let safeContent = DiagnosticsRedactor.standardSafeReport(content)
         guard !safeContent.isEmpty else {
             return nil
         }
@@ -575,8 +560,6 @@ enum DebugLog {
         )
 
         write("Current Store Size: \(attributes?[.size] ?? 0)")
-        write("Current Store Modified: \(attributes?[.modificationDate] ?? "-")")
-
         write("Migration Engine: v1")
 
         write("Migration Status: \(StoreMigrationManager.diagnosticsMigrationMarkerExists ? "Completed" : "Pending")")
@@ -584,6 +567,15 @@ enum DebugLog {
         write("Current Store: \(Persistence.diagnosticsCurrentStoreURL)")
 
         write("Using App Group Store: \(Persistence.diagnosticsUsingAppGroupStore ? "YES" : "NO")")
+
+        let appGroupSnapshot = Persistence.diagnosticsAppGroupSnapshot
+        write("App Group Container Available: \(appGroupSnapshot.containerAvailable ? "YES" : "NO")")
+        write("App Group Root Item Count: \(appGroupSnapshot.rootItemCount.map { String($0) } ?? "Unavailable")")
+        write("App Group Store Exists: \(appGroupSnapshot.storeExists ? "YES" : "NO")")
+        write("App Group Store Size: \(appGroupSnapshot.storeSize.map { String($0) } ?? "Unavailable")")
+        write("App Group Store WAL Exists: \(appGroupSnapshot.walExists ? "YES" : "NO")")
+        write("App Group Store SHM Exists: \(appGroupSnapshot.shmExists ? "YES" : "NO")")
+        write("App Group Migration Marker Exists: \(appGroupSnapshot.markerExists ? "YES" : "NO")")
 
         write("Migration Needed: \(StoreMigrationManager.diagnosticsMigrationNeeded ? "YES" : "NO")")
 
@@ -763,6 +755,17 @@ enum DebugLog {
 
         var filesWithoutRecord: Int? = nil
         var recordsWithoutFile: Int? = nil
+
+        // Aggregate-only filesystem breakdown. No filenames or paths are logged.
+        var localWalletFiles: Int? = nil
+        var cloudWalletFiles: Int? = nil
+        var cloudConflictFiles: Int? = nil
+        var legacyLogoFiles: Int? = nil
+        var physicalFileCopies: Int? = nil
+        var uniquePhysicalFileNames: Int? = nil
+        var unmatchedLocalWalletFiles: Int? = nil
+        var unmatchedCloudWalletFiles: Int? = nil
+        var unmatchedCloudConflictFiles: Int? = nil
 
         var duplicateLogoReferences = 0
         var duplicateAssetReferences = 0
@@ -1001,6 +1004,51 @@ enum DebugLog {
         return result
     }
     
+    private static func referencedFileNamesForWallet(
+        _ assets: [WalletAsset],
+        deletedItems: [DeletedItem]
+    ) -> Set<String> {
+        var referenced = Set<String>()
+
+        func insertSafeRelativePath(_ relativePath: String?) {
+            guard let relativePath,
+                  !relativePath.isEmpty,
+                  !relativePath.contains("/"),
+                  !relativePath.contains("\\"),
+                  relativePath != ".",
+                  relativePath != ".." else {
+                return
+            }
+            referenced.insert(relativePath)
+        }
+
+        for asset in assets {
+            insertSafeRelativePath(asset.relativePath)
+        }
+
+        // Deleted Wallet assets retain their iCloud mirror for recovery.
+        // Legacy deleted-card snapshots may store paths directly on the parent.
+        for item in deletedItems {
+            switch item.type {
+            case "walletAsset":
+                insertSafeRelativePath(item.relativePath)
+                insertSafeRelativePath(item.loyaltyLogoRelativePath)
+                insertSafeRelativePath(item.loyaltyFrontRelativePath)
+                insertSafeRelativePath(item.loyaltyBackRelativePath)
+
+            case "loyaltycard":
+                insertSafeRelativePath(item.loyaltyLogoRelativePath)
+                insertSafeRelativePath(item.loyaltyFrontRelativePath)
+                insertSafeRelativePath(item.loyaltyBackRelativePath)
+
+            default:
+                break
+            }
+        }
+
+        return referenced
+    }
+
     private static func analyzeWalletAssets(
         context: ModelContext
     ) -> WalletAssetsAnalysis {
@@ -1018,11 +1066,15 @@ enum DebugLog {
 
         let cards: [LoyaltyCard]
         let assets: [WalletAsset]
+        let deletedItems: [DeletedItem]
         do {
             cards = try context.fetch(cardDescriptor)
             assets = try context.fetch(assetDescriptor)
+            deletedItems = try context.fetch(FetchDescriptor<DeletedItem>())
             result.fetchSucceeded = true
         } catch {
+            // The orphan comparison must fail closed if deleted-item references
+            // cannot be read; otherwise recoverable Wallet files look orphaned.
             return result
         }
         
@@ -1084,51 +1136,50 @@ enum DebugLog {
         let cloudContainer = fm.url(
             forUbiquityContainerIdentifier: "iCloud.corradini.armando.NewTask"
         )
-        guard let cloudContainer else {
-            // Without the iCloud container, a remote asset cannot safely be
-            // classified as missing. Keep both filesystem conclusions unevaluated.
-            return result
+
+        // A missing iCloud container must not prevent inspection of the local
+        // WalletAssets directory. Only the cloud-dependent record check remains
+        // unevaluated when iCloud is unavailable.
+        if cloudContainer != nil {
+            result.recordsWithoutFile = assets.filter { asset in
+                let relativePath = asset.relativePath
+                // Validate before calling the production resolver: its rejection log
+                // includes the rejected value, which must not enter system diagnostics.
+                guard !relativePath.isEmpty,
+                      !relativePath.contains("/"),
+                      !relativePath.contains("\\"),
+                      relativePath != ".",
+                      relativePath != "..",
+                      let url = WalletAssetStore.fileURL(relativePath: relativePath) else {
+                    return true
+                }
+                return !fm.fileExists(atPath: url.path)
+            }.count
         }
 
-        // Match the production resolver: it checks canonical, conflict and legacy
-        // directories. A missing result is meaningful only while the iCloud
-        // container is available for inspection.
-        result.recordsWithoutFile = assets.filter { asset in
-            let relativePath = asset.relativePath
-            // Validate before calling the production resolver: its rejection log
-            // includes the rejected value, which must not enter system diagnostics.
-            guard !relativePath.isEmpty,
-                  !relativePath.contains("/"),
-                  !relativePath.contains("\\"),
-                  relativePath != ".",
-                  relativePath != "..",
-                  let url = WalletAssetStore.fileURL(relativePath: relativePath) else {
-                return true
-            }
-            return !fm.fileExists(atPath: url.path)
-        }.count
-
         var directories: [URL] = []
+        var cloudDirectoryEnumerationSucceeded = true
         if let canonical = WalletAssetStore.assetsDirectory {
             directories.append(canonical)
         }
-        let documents = cloudContainer.appendingPathComponent("Documents", isDirectory: true)
-        do {
-            let items = try fm.contentsOfDirectory(
-                at: documents,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            )
-            directories.append(contentsOf: items.filter { directory in
-                guard (try? directory.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else {
-                    return false
-                }
-                let name = directory.lastPathComponent
-                return name == "WalletAssets" || name.hasPrefix("WalletAssets ")
-            })
-        } catch {
-            result.filesWithoutRecord = nil
-            return result
+        if let cloudContainer {
+            let documents = cloudContainer.appendingPathComponent("Documents", isDirectory: true)
+            do {
+                let items = try fm.contentsOfDirectory(
+                    at: documents,
+                    includingPropertiesForKeys: [.isDirectoryKey],
+                    options: [.skipsHiddenFiles]
+                )
+                directories.append(contentsOf: items.filter { directory in
+                    guard (try? directory.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else {
+                        return false
+                    }
+                    let name = directory.lastPathComponent
+                    return name == "WalletAssets" || name.hasPrefix("WalletAssets ")
+                })
+            } catch {
+                cloudDirectoryEnumerationSucceeded = false
+            }
         }
         if let localDocuments = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
             let legacy = localDocuments.appendingPathComponent("WalletAssets", isDirectory: true)
@@ -1145,7 +1196,29 @@ enum DebugLog {
             }
         }
 
-        var enumeratedFilePaths = Set<String>()
+        // WalletAsset records store filenames, not directory-specific paths.
+        // Keep the original unique-filename comparison for the orphan total,
+        // while also counting physical copies by supported directory category.
+        let referencedFileNames = referencedFileNamesForWallet(
+            assets,
+            deletedItems: deletedItems
+        )
+        var enumeratedFileNames = Set<String>()
+        var localFileCount = 0
+        var cloudFileCount = 0
+        var conflictFileCount = 0
+        var unmatchedLocalCount = 0
+        var unmatchedCloudCount = 0
+        var unmatchedConflictCount = 0
+
+        let localWalletPath = fm.urls(for: .documentDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("WalletAssets", isDirectory: true)
+            .standardizedFileURL.path
+        let cloudWalletPath = cloudContainer?
+            .appendingPathComponent("Documents", isDirectory: true)
+            .appendingPathComponent("WalletAssets", isDirectory: true)
+            .standardizedFileURL.path
+
         for directory in uniqueDirectories {
             do {
                 let files = try fm.contentsOfDirectory(
@@ -1153,10 +1226,24 @@ enum DebugLog {
                     includingPropertiesForKeys: [.isRegularFileKey],
                     options: [.skipsHiddenFiles]
                 )
-                for file in files {
-                    if (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
-                        enumeratedFilePaths.insert(file.standardizedFileURL.path)
+                let names = Set(files.compactMap { file -> String? in
+                    guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else {
+                        return nil
                     }
+                    return file.lastPathComponent
+                })
+                enumeratedFileNames.formUnion(names)
+                let unmatched = names.subtracting(referencedFileNames)
+                let path = directory.standardizedFileURL.path
+                if path == localWalletPath {
+                    localFileCount += names.count
+                    unmatchedLocalCount += unmatched.count
+                } else if path == cloudWalletPath {
+                    cloudFileCount += names.count
+                    unmatchedCloudCount += unmatched.count
+                } else if directory.lastPathComponent.hasPrefix("WalletAssets ") {
+                    conflictFileCount += names.count
+                    unmatchedConflictCount += unmatched.count
                 }
             } catch {
                 result.filesWithoutRecord = nil
@@ -1164,20 +1251,37 @@ enum DebugLog {
             }
         }
 
-        let referencedFilePaths = Set(assets.compactMap { asset -> String? in
-            let relativePath = asset.relativePath
-            guard !relativePath.isEmpty,
-                  !relativePath.contains("/"),
-                  !relativePath.contains("\\"),
-                  relativePath != ".",
-                  relativePath != "..",
-                  let url = WalletAssetStore.fileURL(relativePath: relativePath),
-                  fm.fileExists(atPath: url.path) else {
-                return nil
-            }
-            return url.standardizedFileURL.path
-        })
-        result.filesWithoutRecord = enumeratedFilePaths.subtracting(referencedFilePaths).count
+        if cloudDirectoryEnumerationSucceeded {
+            result.filesWithoutRecord = enumeratedFileNames.subtracting(referencedFileNames).count
+        } else {
+            result.filesWithoutRecord = nil
+        }
+        if cloudContainer == nil || !cloudDirectoryEnumerationSucceeded {
+            result.recordsWithoutFile = nil
+        }
+        result.localWalletFiles = localFileCount
+        result.cloudWalletFiles = cloudFileCount
+        result.cloudConflictFiles = conflictFileCount
+        result.uniquePhysicalFileNames = enumeratedFileNames.count
+        result.physicalFileCopies = localFileCount + cloudFileCount + conflictFileCount
+        result.unmatchedLocalWalletFiles = unmatchedLocalCount
+        result.unmatchedCloudWalletFiles = unmatchedCloudCount
+        result.unmatchedCloudConflictFiles = unmatchedConflictCount
+
+        let legacyLogoDirectory = fm.urls(for: .documentDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("LoyaltyCardLogos", isDirectory: true)
+        if let legacyLogoDirectory,
+           let legacyFiles = try? fm.contentsOfDirectory(
+                at: legacyLogoDirectory,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+           ) {
+            result.legacyLogoFiles = legacyFiles.filter {
+                (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            }.count
+        } else {
+            result.legacyLogoFiles = 0
+        }
 
         return result
     }
@@ -1309,6 +1413,15 @@ enum DebugLog {
         forensic("Orphan Assets: \(analysis.orphanAssets)")
         forensic("Files without record: \(analysis.filesWithoutRecord.map { String($0) } ?? "Not evaluated (iCloud/filesystem unavailable)")")
         forensic("Records without file: \(analysis.recordsWithoutFile.map { String($0) } ?? "Not evaluated (iCloud unavailable)")")
+        forensic("WalletAssets files — local Documents: \(analysis.localWalletFiles.map { String($0) } ?? "Not evaluated")")
+        forensic("WalletAssets files — iCloud canonical: \(analysis.cloudWalletFiles.map { String($0) } ?? "Not evaluated")")
+        forensic("WalletAssets files — iCloud conflict folders: \(analysis.cloudConflictFiles.map { String($0) } ?? "Not evaluated")")
+        forensic("WalletAssets unique filenames across folders: \(analysis.uniquePhysicalFileNames.map { String($0) } ?? "Not evaluated")")
+        forensic("WalletAssets physical file copies across folders: \(analysis.physicalFileCopies.map { String($0) } ?? "Not evaluated")")
+        forensic("Unmatched files — local Documents: \(analysis.unmatchedLocalWalletFiles.map { String($0) } ?? "Not evaluated")")
+        forensic("Unmatched files — iCloud canonical: \(analysis.unmatchedCloudWalletFiles.map { String($0) } ?? "Not evaluated")")
+        forensic("Unmatched files — iCloud conflict folders: \(analysis.unmatchedCloudConflictFiles.map { String($0) } ?? "Not evaluated")")
+        forensic("Legacy LoyaltyCardLogos files: \(analysis.legacyLogoFiles.map { String($0) } ?? "Not evaluated")")
         forensic("Duplicate Logo References: \(analysis.duplicateLogoReferences)")
         forensic("Duplicate Asset References: \(analysis.duplicateAssetReferences)")
     }
