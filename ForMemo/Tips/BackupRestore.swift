@@ -2274,15 +2274,86 @@ private enum BackupManager {
             attachmentRestoreFiles = []
         }
 
+        let walletRestorePathsByCard: [UUID: Set<String>]
         let walletRestoreFiles: [(url: URL, data: Data)]
         if restoreWalletCards {
+            var pathsByCard: [UUID: Set<String>] = [:]
+
+            for cardDTO in archive.loyaltyCards {
+                let cardID = cardDTO.id
+                let existingCard = try modelContext.fetch(
+                    FetchDescriptor<LoyaltyCard>(
+                        predicate: #Predicate { $0.id == cardID }
+                    )
+                ).first
+
+                let currentLogoPath = (
+                    existingCard?.logoAsset?.relativePath
+                    ?? existingCard?.loyaltyLogoRelativePath
+                )?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                let currentLogoFileIsReadable: Bool = {
+                    guard let currentLogoPath, !currentLogoPath.isEmpty,
+                          let url = WalletAssetStore.fileURL(relativePath: currentLogoPath)
+                    else {
+                        return false
+                    }
+                    return (try? Data(contentsOf: url))?.isEmpty == false
+                }()
+
+                var cardPaths = Set<String>()
+
+                if cardDTO.assets.isEmpty {
+                    let legacyPath = "\(cardID.uuidString).jpg"
+                    if let data = archive.loyaltyCardLogoFiles[legacyPath],
+                       !data.isEmpty,
+                       !(currentLogoFileIsReadable && currentLogoPath != legacyPath) {
+                        cardPaths.insert(legacyPath)
+                    }
+                } else {
+                    for assetDTO in cardDTO.assets {
+                        let relativePath = assetDTO.relativePath
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                        guard !relativePath.isEmpty,
+                              let data = archive.loyaltyCardLogoFiles[relativePath],
+                              !data.isEmpty else {
+                            continue
+                        }
+
+                        // Preserve a different, currently usable logo on an
+                        // existing card. Do not stage its unused backup image.
+                        if assetDTO.kind == .logo,
+                           currentLogoFileIsReadable,
+                           currentLogoPath != relativePath {
+                            continue
+                        }
+
+                        cardPaths.insert(relativePath)
+                    }
+                }
+
+                pathsByCard[cardID] = cardPaths
+            }
+
+            walletRestorePathsByCard = pathsByCard
+
             let directory = try AssetDirectoryCoordinator.ensureCanonicalDirectory(
                 for: .walletAssets
             )
-            walletRestoreFiles = try archive.loyaltyCardLogoFiles.map { entry in
-                (try restoreDestination(for: entry.key, under: directory), entry.value)
+            let allPaths = Set(pathsByCard.values.flatMap { $0 }).sorted()
+            walletRestoreFiles = try allPaths.map { relativePath in
+                guard let data = archive.loyaltyCardLogoFiles[relativePath],
+                      !data.isEmpty else {
+                    throw RestorePathError.invalidAssetPath
+                }
+                return (
+                    try restoreDestination(for: relativePath, under: directory),
+                    data
+                )
             }
         } else {
+            walletRestorePathsByCard = [:]
             walletRestoreFiles = []
         }
 
@@ -2499,93 +2570,137 @@ private enum BackupManager {
             }
         }
 
-        if restoreWalletCards {
-            for cardDTO in archive.loyaltyCards {
-
-                let descriptor = FetchDescriptor<LoyaltyCard>(
-                    predicate: #Predicate { $0.id == cardDTO.id }
-                )
-
-                let alreadyExists = (try? modelContext.fetch(descriptor))?.isEmpty == false
-
-                guard !alreadyExists else {
-                    continue
-                }
-
-                let card = LoyaltyCard(
-                    id: cardDTO.id,
-                    storeName: cardDTO.storeName,
-                    cardHolder: cardDTO.cardHolder,
-                    barcodeValue: cardDTO.barcodeValue,
-                    barcodeFormat: cardDTO.barcodeFormat,
-                    itemType: cardDTO.itemType,
-                    notes: cardDTO.notes,
-                    colorHex: cardDTO.colorHex,
-                    createdAt: cardDTO.createdAt
-                )
-                card.sortOrder = cardDTO.sortOrder
-
-                modelContext.insert(card)
-
-                var restoredAssetPaths = Set<String>()
-
-                for assetDTO in cardDTO.assets {
-
-                    let relativePath = assetDTO.relativePath
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-
-                    guard !relativePath.isEmpty else {
-                        continue
-                    }
-
-                    guard restoredAssetPaths.insert(relativePath).inserted else {
-                        continue
-                    }
-
-                    guard let imageData = archive.loyaltyCardLogoFiles[relativePath] else {
-                        continue
-                    }
-
-                    let asset = WalletAsset(
-                        kind: assetDTO.kind,
-                        relativePath: relativePath,
-                        fileSize: Int64(imageData.count)
+        do {
+            if restoreWalletCards {
+                for cardDTO in archive.loyaltyCards {
+                    let cardID = cardDTO.id
+                    let descriptor = FetchDescriptor<LoyaltyCard>(
+                        predicate: #Predicate { $0.id == cardID }
                     )
-
-                    asset.card = card
-
-                    if asset.kind == .logo {
-                        card.loyaltyLogoRelativePath = relativePath
+    
+                    let card: LoyaltyCard
+                    if let existingCard = try modelContext.fetch(descriptor).first {
+                        // Selective restore does not overwrite existing card metadata,
+                        // but it must still reconcile the card's backup asset records.
+                        card = existingCard
+                    } else {
+                        let restoredCard = LoyaltyCard(
+                            id: cardDTO.id,
+                            storeName: cardDTO.storeName,
+                            cardHolder: cardDTO.cardHolder,
+                            barcodeValue: cardDTO.barcodeValue,
+                            barcodeFormat: cardDTO.barcodeFormat,
+                            itemType: cardDTO.itemType,
+                            notes: cardDTO.notes,
+                            colorHex: cardDTO.colorHex,
+                            createdAt: cardDTO.createdAt
+                        )
+                        restoredCard.sortOrder = cardDTO.sortOrder
+                        modelContext.insert(restoredCard)
+                        card = restoredCard
                     }
-
-                    modelContext.insert(asset)
-                }
-                
-                if cardDTO.assets.isEmpty {
-
-                    let legacyRelativePath = "\(card.id.uuidString).jpg"
-
-                    if let imageData =
-                        archive.loyaltyCardLogoFiles[legacyRelativePath] {
-
-                        let result = try WalletAssetStore.save(
-                            data: imageData,
-                            fileExtension: "jpg"
+    
+                    let assetEntries: [(kind: WalletAssetKind, relativePath: String)]
+                    if cardDTO.assets.isEmpty {
+                        assetEntries = [(kind: .logo, relativePath: "\(cardID.uuidString).jpg")]
+                    } else {
+                        assetEntries = cardDTO.assets.map {
+                            (kind: $0.kind, relativePath: $0.relativePath)
+                        }
+                    }
+    
+                    var restoredAssetPaths = Set<String>()
+    
+                    for assetEntry in assetEntries {
+                        let relativePath = assetEntry.relativePath
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+    
+                        guard !relativePath.isEmpty,
+                              walletRestorePathsByCard[cardID]?.contains(relativePath) == true,
+                              restoredAssetPaths.insert(relativePath).inserted,
+                              let imageData = archive.loyaltyCardLogoFiles[relativePath],
+                              !imageData.isEmpty else {
+                            continue
+                        }
+    
+                        let assetDescriptor = FetchDescriptor<WalletAsset>(
+                            predicate: #Predicate { $0.relativePath == relativePath }
                         )
-
-                        let asset = WalletAsset(
-                            kind: .logo,
-                            relativePath: result.relativePath,
-                            fileSize: result.fileSize
-                        )
-
-                        asset.card = card
-                        card.loyaltyLogoRelativePath = asset.relativePath
-
-                        modelContext.insert(asset)
+                        let matchingAssets = try modelContext.fetch(assetDescriptor)
+    
+                        // A relative path is a physical-file identity. Never attach
+                        // one file to a different card if the store already assigns it.
+                        if matchingAssets.contains(where: {
+                            $0.card?.id != nil && $0.card?.id != cardID
+                        }) {
+                            throw RestorePathError.invalidAssetPath
+                        }
+    
+                        if let existingAsset = matchingAssets.first(where: {
+                            $0.card?.id == cardID
+                        }) {
+                            existingAsset.kind = assetEntry.kind
+                            existingAsset.fileSize = Int64(imageData.count)
+    
+                            if card.assets == nil {
+                                card.assets = []
+                            }
+                            if !(card.assets ?? []).contains(where: {
+                                $0.id == existingAsset.id
+                            }) {
+                                card.assets?.append(existingAsset)
+                            }
+                        } else if let orphanAsset = matchingAssets.first(where: {
+                            $0.card == nil
+                        }) {
+                            orphanAsset.kind = assetEntry.kind
+                            orphanAsset.fileSize = Int64(imageData.count)
+                            orphanAsset.card = card
+    
+                            if card.assets == nil {
+                                card.assets = []
+                            }
+                            if !(card.assets ?? []).contains(where: {
+                                $0.id == orphanAsset.id
+                            }) {
+                                card.assets?.append(orphanAsset)
+                            }
+                        } else if assetEntry.kind == .logo,
+                                  let existingLogoAsset = card.logoAsset,
+                                  existingLogoAsset.relativePath != relativePath {
+                            // Replace only a broken legacy logo reference. A usable
+                            // existing logo was excluded from staging above.
+                            existingLogoAsset.relativePath = relativePath
+                            existingLogoAsset.fileSize = Int64(imageData.count)
+                        } else {
+                            let asset = WalletAsset(
+                                kind: assetEntry.kind,
+                                relativePath: relativePath,
+                                fileSize: Int64(imageData.count)
+                            )
+                            asset.card = card
+                            modelContext.insert(asset)
+    
+                            if card.assets == nil {
+                                card.assets = []
+                            }
+                            if !(card.assets ?? []).contains(where: {
+                                $0.id == asset.id
+                            }) {
+                                card.assets?.append(asset)
+                            }
+                        }
+    
+                        if assetEntry.kind == .logo {
+                            card.loyaltyLogoRelativePath = relativePath
+                        }
                     }
                 }
             }
+        } catch {
+            // Discard all pending restore mutations if Wallet reconciliation fails.
+            modelContext.rollback()
+            throw error
         }
 
         if restoreActiveTasks || restoreCompletedTasks {
